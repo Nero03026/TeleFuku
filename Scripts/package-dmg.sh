@@ -10,7 +10,7 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-1.1.1}"
+VERSION="${1:-1.1.2}"
 MIN_MACOS="14.0"
 ARCH="$(uname -m)"
 DIST_DIR="${ROOT_DIR}/dist"

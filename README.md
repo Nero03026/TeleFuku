@@ -87,9 +87,9 @@ repo 已附上預先編譯好的 `Vendor/freerdp/`，一般情況下不需要自
 ### 方式一：打包成 .dmg 與 .pkg（建議）
 
 ```bash
-# 以 Release 組態建置並打包（版本號預設 1.1.1）
-./Scripts/package-dmg.sh 1.1.1
-open dist/TeleFuku-1.1.1-arm64.dmg
+# 以 Release 組態建置並打包（版本號預設 1.1.2）
+./Scripts/package-dmg.sh 1.1.2
+open dist/TeleFuku-1.1.2-arm64.dmg
 ```
 
 會在 `dist/` 產生：
