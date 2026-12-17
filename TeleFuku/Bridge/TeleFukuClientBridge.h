@@ -28,7 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)requestDynamicResizeWidth:(uint32_t)width height:(uint32_t)height scaleFactor:(uint32_t)scaleFactor;
 
 // Bidirectional clipboard file transfer (macOS -> Windows)
-- (BOOL)stageOutgoingFileURLs:(NSArray<NSURL *> *)urls;
+- (BOOL)stageOutgoingFileURLs:(NSArray<NSURL *> *)urls error:(NSString * _Nullable * _Nullable)errorOut;
 
 /// Returns FreeRDP runtime version string for diagnostics/UI.
 + (NSString *)freeRDPVersionString;

@@ -144,6 +144,13 @@ typedef NS_ENUM(NSInteger, TeleFukuFileTransferDirection) {
 /// Called on the main thread when remote Windows files finish downloading to local staging URLs
 /// (also placed onto NSPasteboard so ⌘V works immediately, and ready for drag-out to Finder).
 - (void)rdpBridgeDidReceiveRemoteFiles:(NSArray<NSURL *> *)fileURLs;
+
+/// Called on the main thread when the remote server responds to our outgoing file FormatList PDU
+/// (`CB_FORMAT_LIST_RESPONSE`), allowing the UI to send Ctrl+V only after Windows registers the files.
+- (void)rdpBridgeDidAcknowledgeOutgoingFileList:(BOOL)accepted errorMessage:(nullable NSString *)errorMessage;
+
+/// Called on the main thread for actionable clipboard notices (e.g., macOS Sandbox blocking Finder ⌘C file reads).
+- (void)rdpBridgeDidReportClipboardNotice:(NSString *)message;
 @end
 
 NS_ASSUME_NONNULL_END

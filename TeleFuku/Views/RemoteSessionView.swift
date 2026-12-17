@@ -214,7 +214,7 @@ private struct FloatingSessionToolbarOverlay: View {
                     .disabled(session.phase != .connected)
                     .help("雙向檔案傳輸：拖曳放進遠端 Windows，或將遠端複製的檔案拖出至 macOS")
                     .popover(isPresented: $showFileTransferPopover, arrowEdge: .bottom) {
-                        FileTransferPopoverView(session: session)
+                        FileTransferPopoverView(session: session, onDismiss: { showFileTransferPopover = false })
                     }
 
                     Button { session.showHUDStats.toggle() } label: { Image(systemName: "speedometer") }
@@ -327,12 +327,13 @@ private struct RemoteFileTransferTrayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let toast = session.fileTransferToastMessage {
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "arrow.up.arrow.down.circle.fill").foregroundStyle(Color.accentColor)
-                    Text(toast).font(.caption.weight(.medium))
+                    Text(toast).font(.caption.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: 460, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.22), radius: 8, y: 2)
             }
 
@@ -411,15 +412,19 @@ private struct DraggableRemoteFileChip: View {
 
 private struct FileTransferPopoverView: View {
     let session: RDPSession
+    let onDismiss: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("雙向檔案傳輸").font(.headline)
 
             VStack(alignment: .leading, spacing: 6) {
                 Label("放進遠端（Mac → Windows）", systemImage: "arrow.right.doc.on.clipboard").font(.subheadline.weight(.semibold))
-                Text("直接把 Finder 檔案拖曳進遠端畫面放開，或在 Finder 按 ⌘C 後於遠端按 ⌘V / Ctrl+V。")
+                Text("直接把 Finder 檔案拖曳進遠端畫面放開，或點下方按鈕選擇檔案（沙盒模式下 Finder ⌘C 請改用拖曳或按鈕傳送）。")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("選擇本機檔案傳送至遠端...", systemImage: "arrow.up.doc") { session.pickAndSendFilesToRemote() }
+                Button("選擇本機檔案傳送至遠端...", systemImage: "arrow.up.doc") {
+                    onDismiss()
+                    session.pickAndSendFilesToRemote()
+                }
                     .buttonStyle(.borderedProminent).controlSize(.small)
             }
 

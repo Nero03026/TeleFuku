@@ -10,6 +10,11 @@ public final class BookmarkManager {
         public let didStartAccessing: Bool
     }
 
+    public struct AccessResult {
+        public let resolved: [ResolvedFolder]
+        public let failedFolders: [SharedFolder]
+    }
+
     /// Presents an NSOpenPanel allowing the user to grant sandbox access to a local directory.
     @MainActor
     public static func selectFolderForRedirection() -> SharedFolder? {
@@ -57,7 +62,16 @@ public final class BookmarkManager {
     /// Resolves and activates security-scoped access for all configured shared folders.
     /// Caller MUST call `stopAccessing(_:)` when the RDP session disconnects.
     public static func startAccessingFolders(_ folders: [SharedFolder]) -> [ResolvedFolder] {
+        startAccessingFoldersDetailed(folders).resolved
+    }
+
+    /// Resolves and activates security-scoped access for all configured shared folders,
+    /// returning both successfully authorized folders and any folders whose bookmark or
+    /// sandbox permissions failed (e.g., after an ad-hoc Release rebuild).
+    public static func startAccessingFoldersDetailed(_ folders: [SharedFolder]) -> AccessResult {
         var resolved: [ResolvedFolder] = []
+        var failed: [SharedFolder] = []
+        let fm = FileManager.default
 
         for folder in folders {
             let alias = sanitizeAlias(folder.alias.isEmpty ? URL(fileURLWithPath: folder.path).lastPathComponent : folder.alias)
@@ -71,19 +85,24 @@ public final class BookmarkManager {
                     bookmarkDataIsStale: &isStale
                 ) {
                     let started = url.startAccessingSecurityScopedResource()
-                    resolved.append(ResolvedFolder(alias: alias, url: url, readOnly: folder.readOnly, didStartAccessing: started))
-                    continue
+                    if fm.isReadableFile(atPath: url.path) {
+                        resolved.append(ResolvedFolder(alias: alias, url: url, readOnly: folder.readOnly, didStartAccessing: started))
+                        continue
+                    }
+                    if started { url.stopAccessingSecurityScopedResource() }
                 }
             }
 
             // Fallback to direct path if bookmark unavailable or running unsandboxed
             let directURL = URL(fileURLWithPath: folder.path)
-            if FileManager.default.fileExists(atPath: directURL.path) {
+            if fm.fileExists(atPath: directURL.path) && fm.isReadableFile(atPath: directURL.path) {
                 resolved.append(ResolvedFolder(alias: alias, url: directURL, readOnly: folder.readOnly, didStartAccessing: false))
+            } else {
+                failed.append(folder)
             }
         }
 
-        return resolved
+        return AccessResult(resolved: resolved, failedFolders: failed)
     }
 
     public static func stopAccessing(_ folders: [ResolvedFolder]) {

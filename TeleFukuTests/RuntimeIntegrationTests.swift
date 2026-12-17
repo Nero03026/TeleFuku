@@ -101,6 +101,8 @@ final class RuntimeIntegrationTests: XCTestCase {
             }
             func rdpBridgeDidUpdateFileTransfer(_ state: TeleFukuFileTransferState) {}
             func rdpBridgeDidReceiveRemoteFiles(_ fileURLs: [URL]) {}
+            func rdpBridgeDidAcknowledgeOutgoingFileList(_ accepted: Bool, errorMessage: String?) {}
+            func rdpBridgeDidReportClipboardNotice(_ message: String) {}
         }
 
         let exp = expectation(description: "Bridge attempts TCP connect to closed local port")
@@ -138,5 +140,52 @@ final class RuntimeIntegrationTests: XCTestCase {
         XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "..\\..\\etc\\passwd"))
         XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "ok\\..\\evil.exe"))
         XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: ""))
+    }
+
+    func testClipboardStageOutgoingReportsChannelNotReadyError() {
+        let clipBridge = TeleFukuClipboardBridge()
+        XCTAssertFalse(clipBridge.isChannelAttached)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("telefuku_stage_\(UUID().uuidString).txt")
+        try? "hello".write(to: tmp, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        var errorMsg: NSString?
+        let ok = clipBridge.stageOutgoingFileURLs([tmp], error: &errorMsg)
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(errorMsg)
+        XCTAssertTrue((errorMsg as String? ?? "").contains("cliprdr"), "Expected cliprdr diagnostic error, got: \(errorMsg ?? "")")
+    }
+
+    func testClientBridgeStageOutgoingWhenDisconnectedReportsError() {
+        let clientBridge = TeleFukuClientBridge(delegate: nil)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("telefuku_disc_\(UUID().uuidString).txt")
+        try? "hello".write(to: tmp, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        var errorMsg: NSString?
+        let ok = clientBridge.stageOutgoingFileURLs([tmp], error: &errorMsg)
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(errorMsg)
+        XCTAssertTrue((errorMsg as String? ?? "").contains("尚未連線"), "Expected disconnected error, got: \(errorMsg ?? "")")
+    }
+
+    func testBookmarkManagerDetailedReportsUnreadableFolders() {
+        let bogusFolder = SharedFolder(
+            alias: "MissingShare",
+            path: "/nonexistent/telefuku/\(UUID().uuidString)",
+            readOnly: false,
+            bookmarkDataBase64: Data("not-a-valid-bookmark".utf8).base64EncodedString()
+        )
+        let existingDir = FileManager.default.temporaryDirectory
+        let validFolder = SharedFolder(alias: "TempShare", path: existingDir.path, readOnly: false, bookmarkDataBase64: nil)
+
+        let result = BookmarkManager.startAccessingFoldersDetailed([bogusFolder, validFolder])
+        defer { BookmarkManager.stopAccessing(result.resolved) }
+
+        XCTAssertEqual(result.resolved.count, 1)
+        XCTAssertEqual(result.resolved.first?.alias, "TempShare")
+        XCTAssertEqual(result.failedFolders.count, 1)
+        XCTAssertEqual(result.failedFolders.first?.alias, "MissingShare")
     }
 }

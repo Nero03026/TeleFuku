@@ -374,6 +374,8 @@ public final class InteractiveRDPMetalView: NSView {
         inputHandler?.setFileDragHovering(false, fileCount: 0)
         let urls = extractFileURLs(from: sender)
         guard !urls.isEmpty else { return false }
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
         let remotePt = renderer?.convertViewPointToRemote(convert(sender.draggingLocation, from: nil), viewBounds: bounds) ?? CGPoint(x: 100, y: 100)
         inputHandler?.handleDroppedFiles(urls, atRemoteX: UInt16(clamping: Int(remotePt.x)), y: UInt16(clamping: Int(remotePt.y)))
         return true

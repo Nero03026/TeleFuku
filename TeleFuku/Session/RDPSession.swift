@@ -118,6 +118,9 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     private let keychain: KeychainService
 
     private var activeBookmarks: [BookmarkManager.ResolvedFolder] = []
+    private var pendingSharedFolderWarning: String?
+    private var pendingRemotePasteFallbackTask: Task<Void, Never>?
+    private var pendingRemotePasteToast: String?
     private var certificateContinuation: ((TeleFukuCertificateDecision) -> Void)?
     private var credentialContinuation: ((Bool, String?, String?, String?) -> Void)?
     private var reconnectTask: Task<Void, Never>?
@@ -223,6 +226,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         userInitiatedDisconnect = true
         reconnectTask?.cancel()
         reconnectTask = nil
+        cancelPendingRemotePaste()
         currentReconnectAttempt = 0
         resolvePendingCertificate(.reject)
         if let cont = credentialContinuation {
@@ -272,7 +276,14 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
 
         phase = .connecting
         releaseActiveBookmarks()
-        activeBookmarks = BookmarkManager.startAccessingFolders(profile.resources.sharedFolders)
+        let folderAccess = BookmarkManager.startAccessingFoldersDetailed(profile.resources.sharedFolders)
+        activeBookmarks = folderAccess.resolved
+        if !folderAccess.failedFolders.isEmpty {
+            let names = folderAccess.failedFolders.map(\.alias).joined(separator: "、")
+            pendingSharedFolderWarning = "共享資料夾「\(names)」的沙盒權限已失效，請到連線設定檔「本機資源」重新選取資料夾。"
+        } else {
+            pendingSharedFolderWarning = nil
+        }
 
         let config = buildBridgeConfig(microphoneAllowed: micAllowed)
         var next = metrics
@@ -431,21 +442,26 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     public func handleDroppedFiles(_ urls: [URL], atRemoteX x: UInt16, y: UInt16) {
         guard phase == .connected, !urls.isEmpty else { return }
         guard profile.resources.enableClipboard else {
-            showTransientFileToast("請先在連線設定檔中開啟「雙向剪貼簿同步」以使用拖曳傳檔。")
+            showTransientFileToast("請先在連線設定檔中開啟「雙向剪貼簿同步」以使用拖曳傳檔。", durationSeconds: 6)
             return
         }
-        guard bridge.stageOutgoingFileURLs(urls) else {
-            showTransientFileToast("無法讀取拖曳的檔案。")
+        var stageError: NSString?
+        guard bridge.stageOutgoingFileURLs(urls, error: &stageError) else {
+            showTransientFileToast(stageError as String? ?? "無法讀取拖曳的檔案。", durationSeconds: 6)
             return
         }
         sendMouseMove(x: x, y: y)
         sendMouseButton(.left, isDown: true, x: x, y: y)
         sendMouseButton(.left, isDown: false, x: x, y: y)
-        triggerDelayedRemotePaste(toast: "已送出 \(urls.count) 個項目至遠端（若未自動貼上可按 ⌘V / Ctrl+V）")
+        armRemotePasteAfterAck(toast: "已送出 \(urls.count) 個項目至遠端（若未自動貼上可按 ⌘V / Ctrl+V）")
     }
 
     public func pickAndSendFilesToRemote() {
         guard phase == .connected else { return }
+        guard profile.resources.enableClipboard else {
+            showTransientFileToast("請先在連線設定檔中開啟「雙向剪貼簿同步」以使用傳檔功能。", durationSeconds: 6)
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = "選擇要傳送至遠端 Windows 的檔案或資料夾"
         panel.prompt = "傳送至遠端"
@@ -453,13 +469,40 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
 
-        guard panel.runModal() == .OK, !panel.urls.isEmpty, bridge.stageOutgoingFileURLs(panel.urls) else { return }
-        triggerDelayedRemotePaste(toast: "已將 \(panel.urls.count) 個項目放入遠端剪貼簿並觸發貼上")
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        if let canvas = canvasView {
+            canvas.window?.makeKeyAndOrderFront(nil)
+            canvas.window?.makeFirstResponder(canvas)
+        }
+        var stageError: NSString?
+        guard bridge.stageOutgoingFileURLs(panel.urls, error: &stageError) else {
+            showTransientFileToast(stageError as String? ?? "無法讀取選取的檔案。", durationSeconds: 6)
+            return
+        }
+        armRemotePasteAfterAck(toast: "已將 \(panel.urls.count) 個項目放入遠端剪貼簿並觸發貼上（若未自動貼上可按 ⌘V / Ctrl+V）")
     }
 
-    private func triggerDelayedRemotePaste(toast: String) {
+    private func armRemotePasteAfterAck(toast: String) {
+        cancelPendingRemotePaste()
+        pendingRemotePasteToast = toast
+        // Fallback timer in case a non-standard server delays or omits CB_FORMAT_LIST_RESPONSE
+        pendingRemotePasteFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.executePendingRemotePaste()
+        }
+    }
+
+    private func executePendingRemotePaste(settleDelayNs: UInt64 = 0) {
+        guard let toast = pendingRemotePasteToast else { return }
+        pendingRemotePasteToast = nil
+        pendingRemotePasteFallbackTask?.cancel()
+        pendingRemotePasteFallbackTask = nil
+
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            if settleDelayNs > 0 {
+                try? await Task.sleep(nanoseconds: settleDelayNs)
+            }
             guard let self, self.phase == .connected else { return }
             self.sendKeyEvents([
                 RDPKeyEvent(scancode: KeyboardMapper.leftCtrl.code, isKeyDown: true),
@@ -469,6 +512,12 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             ])
             self.showTransientFileToast(toast)
         }
+    }
+
+    private func cancelPendingRemotePaste() {
+        pendingRemotePasteFallbackTask?.cancel()
+        pendingRemotePasteFallbackTask = nil
+        pendingRemotePasteToast = nil
     }
 
     public func saveReceivedFilesToFolder() {
@@ -504,10 +553,10 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
 
     public func dismissReceivedFileTray() { showReceivedFileTray = false }
 
-    private func showTransientFileToast(_ message: String) {
+    private func showTransientFileToast(_ message: String, durationSeconds: UInt64 = 4) {
         fileTransferToastMessage = message
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: durationSeconds * 1_000_000_000)
             if self?.fileTransferToastMessage == message { self?.fileTransferToastMessage = nil }
         }
     }
@@ -537,12 +586,17 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
             next.connectedAt = Date()
             self.metrics = next
             self.phase = .connected
+            if let warning = self.pendingSharedFolderWarning {
+                self.pendingSharedFolderWarning = nil
+                self.showTransientFileToast(warning, durationSeconds: 8)
+            }
         }
     }
 
     nonisolated public func rdpBridgeDidDisconnect(_ bridge: Any, errorCode: UInt32, errorMessage: String?) {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.cancelPendingRemotePaste()
             self.releaseActiveBookmarks()
 
             let action = ReconnectPolicy.nextAction(
@@ -656,10 +710,15 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
             self.fileTransferState = snapshot
             if snapshot.isActive {
                 self.showReceivedFileTray = true
-            } else if let err = snapshot.errorMessage, !err.isEmpty {
-                self.showTransientFileToast("檔案傳輸失敗：\(err)")
-            } else if snapshot.direction == .upload {
-                self.showTransientFileToast("已傳送完成（\(snapshot.formattedBytes)）")
+            } else {
+                if self.receivedFileURLs.isEmpty {
+                    self.showReceivedFileTray = false
+                }
+                if let err = snapshot.errorMessage, !err.isEmpty {
+                    self.showTransientFileToast("檔案傳輸失敗：\(err)", durationSeconds: 6)
+                } else if snapshot.direction == .upload {
+                    self.showTransientFileToast("已傳送完成（\(snapshot.formattedBytes)）")
+                }
             }
         }
     }
@@ -670,6 +729,27 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
             self.receivedFileURLs = fileURLs
             self.showReceivedFileTray = true
             self.showTransientFileToast("已從遠端取得 \(fileURLs.count) 個項目：可直接拖曳至桌面或按 ⌘V 貼上")
+        }
+    }
+
+    nonisolated public func rdpBridgeDidAcknowledgeOutgoingFileList(_ accepted: Bool, errorMessage: String?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if accepted {
+                // Allow rdpclip.exe a brief settle window after CB_FORMAT_LIST_RESPONSE before sending Ctrl+V
+                self.executePendingRemotePaste(settleDelayNs: 60_000_000)
+            } else {
+                self.cancelPendingRemotePaste()
+                if let errorMessage, !errorMessage.isEmpty {
+                    self.showTransientFileToast(errorMessage, durationSeconds: 6)
+                }
+            }
+        }
+    }
+
+    nonisolated public func rdpBridgeDidReportClipboardNotice(_ message: String) {
+        Task { @MainActor [weak self] in
+            self?.showTransientFileToast(message, durationSeconds: 6)
         }
     }
 }

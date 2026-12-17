@@ -41,12 +41,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     private var framebufferStride: Int = 0
     private var hasPendingFrame: Bool = false
 
-    // Fallback path for non-UMA discrete GPUs (single-texture upload)
-    private var fallbackMirror: UnsafeMutableRawPointer?
-    private var fallbackMirrorCapacity: Int = 0
-    private var fallbackDirtyRect: CGRect?
-    private var fallbackTexture: MTLTexture?
-
     private weak var metalLayer: CAMetalLayer?
     private var drawableSize: CGSize = .zero
     private var _lowLatencyMode: Bool = true
@@ -119,12 +113,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
 
     deinit {
         renderSignal.cancel()
-        os_unfair_lock_lock(&stateLock)
-        if let ptr = fallbackMirror {
-            free(ptr)
-            fallbackMirror = nil
-        }
-        os_unfair_lock_unlock(&stateLock)
     }
 
     @MainActor
@@ -212,93 +200,54 @@ public final class MetalFrameRenderer: @unchecked Sendable {
 
         let sizeChanged = (width != framebufferWidth || height != framebufferHeight || bytesPerRow != framebufferStride)
 
-        if device.hasUnifiedMemory {
-            if sizeChanged || sharedBuffer == nil || sharedTexture == nil {
-                let dstStride = Self.alignedLinearBytesPerRow(width: width, alignment: linearRowAlignment)
-                let (bufBytes, dstOverflow) = dstStride.multipliedReportingOverflow(by: height)
-                guard !dstOverflow,
-                      let buf = device.makeBuffer(length: bufBytes, options: .storageModeShared) else {
-                    os_unfair_lock_unlock(&stateLock)
-                    return
-                }
-                let desc = MTLTextureDescriptor.texture2DDescriptor(
-                    pixelFormat: .bgra8Unorm,
-                    width: width,
-                    height: height,
-                    mipmapped: false
-                )
-                desc.usage = [.shaderRead]
-                desc.storageMode = .shared
-                guard let tex = buf.makeTexture(descriptor: desc, offset: 0, bytesPerRow: dstStride) else {
-                    os_unfair_lock_unlock(&stateLock)
-                    return
-                }
+        if sizeChanged || sharedBuffer == nil || sharedTexture == nil {
+            let dstStride = Self.alignedLinearBytesPerRow(width: width, alignment: linearRowAlignment)
+            let (bufBytes, dstOverflow) = dstStride.multipliedReportingOverflow(by: height)
+            guard !dstOverflow,
+                  let buf = device.makeBuffer(length: bufBytes, options: .storageModeShared) else {
+                os_unfair_lock_unlock(&stateLock)
+                return
+            }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead]
+            desc.storageMode = .shared
+            guard let tex = buf.makeTexture(descriptor: desc, offset: 0, bytesPerRow: dstStride) else {
+                os_unfair_lock_unlock(&stateLock)
+                return
+            }
 
-                // Replacing `sharedBuffer`/`sharedTexture` is ARC-safe: any in-flight command buffer retains the previous texture.
-                sharedBuffer = buf
-                sharedTexture = tex
-                sharedBufferBytesPerRow = dstStride
-                framebufferWidth = width
-                framebufferHeight = height
-                framebufferStride = bytesPerRow
-                Self.copyRect(
-                    src: baseAddress, srcStride: bytesPerRow,
-                    dst: buf.contents(), dstStride: dstStride,
-                    x: 0, y: 0, w: width, h: height, fullWidth: width
-                )
-                hasPendingFrame = true
-            } else if let buf = sharedBuffer {
-                guard let rect = Self.clampDirtyRect(dirtyRect, width: width, height: height) else {
-                    os_unfair_lock_unlock(&stateLock)
-                    if commit { renderSignal.or(data: 1) }
-                    return
-                }
-                Self.copyRect(
-                    src: baseAddress, srcStride: bytesPerRow,
-                    dst: buf.contents(), dstStride: sharedBufferBytesPerRow,
-                    x: Int(rect.origin.x), y: Int(rect.origin.y),
-                    w: Int(rect.size.width), h: Int(rect.size.height),
-                    fullWidth: width
-                )
-                hasPendingFrame = true
+            // Replacing `sharedBuffer`/`sharedTexture` is ARC-safe: any in-flight command buffer retains the previous texture.
+            sharedBuffer = buf
+            sharedTexture = tex
+            sharedBufferBytesPerRow = dstStride
+            framebufferWidth = width
+            framebufferHeight = height
+            framebufferStride = bytesPerRow
+            Self.copyRect(
+                src: baseAddress, srcStride: bytesPerRow,
+                dst: buf.contents(), dstStride: dstStride,
+                x: 0, y: 0, w: width, h: height, fullWidth: width
+            )
+            hasPendingFrame = true
+        } else if let buf = sharedBuffer {
+            guard let rect = Self.clampDirtyRect(dirtyRect, width: width, height: height) else {
+                os_unfair_lock_unlock(&stateLock)
+                if commit { renderSignal.or(data: 1) }
+                return
             }
-        } else {
-            // Discrete GPU fallback
-            if sizeChanged || fallbackMirror == nil || fallbackMirrorCapacity < totalSrcBytes {
-                if let existing = fallbackMirror { free(existing) }
-                guard let ptr = malloc(totalSrcBytes) else {
-                    fallbackMirror = nil
-                    fallbackMirrorCapacity = 0
-                    framebufferWidth = 0
-                    framebufferHeight = 0
-                    framebufferStride = 0
-                    os_unfair_lock_unlock(&stateLock)
-                    return
-                }
-                fallbackMirror = ptr
-                fallbackMirrorCapacity = totalSrcBytes
-                framebufferWidth = width
-                framebufferHeight = height
-                framebufferStride = bytesPerRow
-                memcpy(ptr, baseAddress, totalSrcBytes)
-                fallbackDirtyRect = CGRect(x: 0, y: 0, width: width, height: height)
-                hasPendingFrame = true
-            } else if let dst = fallbackMirror {
-                guard let rect = Self.clampDirtyRect(dirtyRect, width: width, height: height) else {
-                    os_unfair_lock_unlock(&stateLock)
-                    if commit { renderSignal.or(data: 1) }
-                    return
-                }
-                Self.copyRect(
-                    src: baseAddress, srcStride: bytesPerRow,
-                    dst: dst, dstStride: bytesPerRow,
-                    x: Int(rect.origin.x), y: Int(rect.origin.y),
-                    w: Int(rect.size.width), h: Int(rect.size.height),
-                    fullWidth: width
-                )
-                fallbackDirtyRect = fallbackDirtyRect.map { $0.union(rect) } ?? rect
-                hasPendingFrame = true
-            }
+            Self.copyRect(
+                src: baseAddress, srcStride: bytesPerRow,
+                dst: buf.contents(), dstStride: sharedBufferBytesPerRow,
+                x: Int(rect.origin.x), y: Int(rect.origin.y),
+                w: Int(rect.size.width), h: Int(rect.size.height),
+                fullWidth: width
+            )
+            hasPendingFrame = true
         }
 
         os_unfair_lock_unlock(&stateLock)
@@ -346,7 +295,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         framebufferStride = 0
         sharedBuffer = nil
         sharedTexture = nil
-        fallbackDirtyRect = nil
         hasPendingFrame = false
         os_unfair_lock_unlock(&stateLock)
         requestRedraw()
@@ -378,10 +326,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         if let buf = sharedBuffer {
             let offset = y * sharedBufferBytesPerRow + x * 4
             return buf.contents().loadUnaligned(fromByteOffset: offset, as: UInt32.self)
-        }
-        if let ptr = fallbackMirror {
-            let offset = y * framebufferStride + x * 4
-            return ptr.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
         }
         return nil
     }
@@ -434,7 +378,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         let width = framebufferWidth
         let height = framebufferHeight
         let umaTexture = sharedTexture
-        let isUMA = device.hasUnifiedMemory
         os_unfair_lock_unlock(&stateLock)
 
         guard let layer, viewport.width > 0, viewport.height > 0 else { return }
@@ -443,13 +386,8 @@ public final class MetalFrameRenderer: @unchecked Sendable {
             return
         }
 
-        // O(1) zero-copy texture bind on Apple Silicon UMA; fallback upload only on discrete GPUs.
-        let activeTexture: MTLTexture?
-        if isUMA {
-            activeTexture = (width > 0 && height > 0) ? umaTexture : nil
-        } else {
-            activeTexture = uploadDiscreteFallbackTexture(expectedWidth: width, expectedHeight: height)
-        }
+        // O(1) zero-copy shared linear texture bind on Apple Silicon UMA.
+        let activeTexture: MTLTexture? = (width > 0 && height > 0) ? umaTexture : nil
 
         autoreleasepool {
             guard let drawable = layer.nextDrawable() else {
@@ -510,40 +448,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
 
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
         recordMetrics(latencyMs: elapsedMs, width: width, height: height)
-    }
-
-    private func uploadDiscreteFallbackTexture(expectedWidth: Int, expectedHeight: Int) -> MTLTexture? {
-        guard expectedWidth > 0, expectedHeight > 0 else { return nil }
-        if fallbackTexture == nil || fallbackTexture?.width != expectedWidth || fallbackTexture?.height != expectedHeight {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .bgra8Unorm, width: expectedWidth, height: expectedHeight, mipmapped: false
-            )
-            desc.usage = [.shaderRead]
-            desc.storageMode = .managed
-            fallbackTexture = device.makeTexture(descriptor: desc)
-            os_unfair_lock_lock(&stateLock)
-            fallbackDirtyRect = CGRect(x: 0, y: 0, width: framebufferWidth, height: framebufferHeight)
-            os_unfair_lock_unlock(&stateLock)
-        }
-        os_unfair_lock_lock(&stateLock)
-        defer { os_unfair_lock_unlock(&stateLock) }
-        guard let tex = fallbackTexture, tex.width == framebufferWidth, tex.height == framebufferHeight,
-              let base = fallbackMirror else {
-            // Do NOT clear fallbackDirtyRect if dimensions raced!
-            return fallbackTexture
-        }
-        if let rect = Self.clampDirtyRect(fallbackDirtyRect, width: framebufferWidth, height: framebufferHeight) {
-            let x = Int(rect.origin.x), y = Int(rect.origin.y)
-            let w = Int(rect.size.width), h = Int(rect.size.height)
-            tex.replace(
-                region: MTLRegionMake2D(x, y, w, h),
-                mipmapLevel: 0,
-                withBytes: base.advanced(by: y * framebufferStride + x * 4),
-                bytesPerRow: framebufferStride
-            )
-            fallbackDirtyRect = nil
-        }
-        return tex
     }
 
     private func recordMetrics(latencyMs: Double, width: Int, height: Int) {

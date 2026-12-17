@@ -326,6 +326,8 @@ final class PropertyTests: XCTestCase {
         XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "ok\u{0}.txt"))
         XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "bad\u{07}bell.txt"))
         XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "file.txt:Zone.Identifier"))
+        XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "invoice_\u{202E}fdp.exe"), "BiDi RLO Trojan filename must be blocked")
+        XCTAssertNil(TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "bad\u{0085}c1.txt"), "C1 control chars must be blocked")
         XCTAssertEqual(
             TeleFukuClipboardBridge.sanitizedRelativePath(fromWindowsPath: "\\\\?\\C:\\Users\\Demo\\doc.pdf"),
             "Users/Demo/doc.pdf",
@@ -744,5 +746,330 @@ final class PropertyTests: XCTestCase {
         print(String(format: "[BENCH] 24-tile burst (x%d): uncoalesced=%.2fms coalesced=%.2fms speedup=%.2fx",
                      burstCount, uncoalescedSec * 1000, coalescedSec * 1000, speedup))
         XCTAssertLessThan(coalescedSec, uncoalescedSec)
+    }
+
+    // MARK: - Property 16: FILEDESCRIPTORW UTF-16LE Encoding (NFC, Surrogate-Safe Truncation, <=260 WCHARs)
+
+    func testProperty_FileDescriptorUTF16EncodingNFCSurrogateSafetyAndBounds() {
+        var rng = SeededRNG(seed: 0xFD16_5AFE)
+
+        // Counterexample regression: 258 ASCII + emoji surrogate pair (2 WCHARs) must NOT split at 259 into dangling 0xD83D
+        let boundaryEmoji = String(repeating: "a", count: 258) + "😀"
+        let encodedBoundary = TeleFukuClipboardBridge.encodeFileDescriptorNameUTF16LE(boundaryEmoji)
+        let units = encodedBoundary.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+        XCTAssertEqual(units.last, 0, "Must always be NUL-terminated")
+        XCTAssertEqual(units.count - 1, 258, "Dangling high surrogate at index 258 must be dropped cleanly")
+        XCTAssertFalse(units.contains { $0 >= 0xD800 && $0 <= 0xDBFF }, "No lone high surrogate permitted")
+
+        // Regression: macOS NFD ("e\u{0301}") must normalize to Windows NFC ("\u{00E9}")
+        let nfd = "re\u{0301}sume\u{0301}.pdf"
+        let nfcData = TeleFukuClipboardBridge.encodeFileDescriptorNameUTF16LE(nfd)
+        let decodedNfc = String(data: nfcData.dropLast(2), encoding: .utf16LittleEndian)
+        XCTAssertEqual(decodedNfc, "résumé.pdf")
+
+        let pieces = ["report", "檔案", "😀", "e\u{0301}", "\\sub\\", "1234567890", "🚀", "測試資料夾"]
+        for _ in 0..<500 {
+            let count = rng.nextInt(in: 0...45)
+            let raw = (0..<count).map { _ in rng.pick(pieces) }.joined()
+            let data = TeleFukuClipboardBridge.encodeFileDescriptorNameUTF16LE(raw)
+            XCTAssertEqual(data.count % 2, 0)
+            let wchars = data.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+            XCTAssertLessThanOrEqual(wchars.count, 260)
+            XCTAssertGreaterThanOrEqual(wchars.count, 1)
+            XCTAssertEqual(wchars.last, 0)
+
+            // Verify valid UTF-16 (no unpaired surrogates)
+            let body = Array(wchars.dropLast())
+            var i = 0
+            while i < body.count {
+                let u = body[i]
+                if u >= 0xD800 && u <= 0xDBFF {
+                    XCTAssertLessThan(i + 1, body.count, "Unpaired high surrogate at end")
+                    let lo = body[i + 1]
+                    XCTAssertTrue(lo >= 0xDC00 && lo <= 0xDFFF, "High surrogate not followed by low surrogate")
+                    i += 2
+                } else {
+                    XCTAssertFalse(u >= 0xDC00 && u <= 0xDFFF, "Unexpected lone low surrogate")
+                    i += 1
+                }
+            }
+        }
+    }
+
+    // MARK: - Property 17: Windows FILETIME Overflow-Safety & Monotonicity
+
+    func testProperty_WindowsFileTimeMonotonicAndOverflowSafe() {
+        var rng = SeededRNG(seed: 0xF11E_71AE)
+
+        // Boundary regressions
+        XCTAssertEqual(TeleFukuClipboardBridge.windowsFileTime(fromUnixSeconds: 0), 116_444_736_000_000_000)
+        XCTAssertEqual(TeleFukuClipboardBridge.windowsFileTime(fromUnixSeconds: -999999), 116_444_736_000_000_000)
+        XCTAssertEqual(TeleFukuClipboardBridge.windowsFileTime(fromUnixSeconds: Int64.min), 116_444_736_000_000_000)
+        XCTAssertGreaterThan(TeleFukuClipboardBridge.windowsFileTime(fromUnixSeconds: Int64.max), 116_444_736_000_000_000)
+
+        for _ in 0..<1000 {
+            let a = Int64(bitPattern: rng.nextUInt64())
+            let b = Int64(bitPattern: rng.nextUInt64())
+            let fa = TeleFukuClipboardBridge.windowsFileTime(fromUnixSeconds: a)
+            let fb = TeleFukuClipboardBridge.windowsFileTime(fromUnixSeconds: b)
+            if a <= b { XCTAssertLessThanOrEqual(fa, fb, "FILETIME conversion must be monotonic") }
+            else { XCTAssertGreaterThanOrEqual(fa, fb, "FILETIME conversion must be monotonic") }
+        }
+    }
+
+    // MARK: - Property 18: Saturating UInt64 Addition (Blocks Malicious Descriptor/Size Wrap-Around)
+
+    func testProperty_SaturatingAdd64NeverWraps() {
+        var rng = SeededRNG(seed: 0x5A70_0064)
+        XCTAssertEqual(TeleFukuClipboardBridge.saturatingAddU64(UInt64.max, with: 1), UInt64.max)
+        XCTAssertEqual(TeleFukuClipboardBridge.saturatingAddU64(UInt64.max / 2 + 10, with: UInt64.max / 2 + 10), UInt64.max)
+
+        for _ in 0..<1000 {
+            let a = rng.nextUInt64(), b = rng.nextUInt64()
+            let s = TeleFukuClipboardBridge.saturatingAddU64(a, with: b)
+            XCTAssertGreaterThanOrEqual(s, a)
+            XCTAssertGreaterThanOrEqual(s, b)
+            let (sum, overflow) = a.addingReportingOverflow(b)
+            XCTAssertEqual(s, overflow ? UInt64.max : sum)
+        }
+    }
+
+    // MARK: - Property 19: Outgoing Upload Accounting (Duplicate-Read, OOB Offset, 0-Byte, EOF, Dir-Only)
+
+    func testProperty_UploadAccountingDuplicateImmuneOverflowSafeAndSingleCompletion() {
+        var rng = SeededRNG(seed: 0x0910_AD01)
+
+        // Counterexample 1B: Duplicate reads of file 0 must NOT trigger premature allDone while file 1 is unread
+        let dup = TeleFukuClipboardBridge.simulateUploadSequenceFileSizes(
+            [100, 100], isDirectories: [false, false],
+            chunkRequests: [[0, 0, 100, false], [0, 0, 100, false]]
+        )
+        XCTAssertEqual(dup["sentBytes"]?.uint64Value, 100)
+        XCTAssertEqual(dup["completedFiles"]?.intValue, 1)
+        XCTAssertEqual(dup["allDone"]?.boolValue, false)
+
+        // Counterexample 1A: Out-of-bounds offset >= fileSize must NEVER mark unread file complete
+        let oob = TeleFukuClipboardBridge.simulateUploadSequenceFileSizes(
+            [100], isDirectories: [false],
+            chunkRequests: [[0, NSNumber(value: UInt64.max - 5), 1024, false], [0, 100, 100, false]]
+        )
+        XCTAssertEqual(oob["sentBytes"]?.uint64Value, 0)
+        XCTAssertEqual(oob["completedFiles"]?.intValue, 0)
+        XCTAssertEqual(oob["allDone"]?.boolValue, false)
+
+        // Counterexample 2: 0-byte file receiving both SIZE and RANGE emits completion EXACTLY once
+        let zero = TeleFukuClipboardBridge.simulateUploadSequenceFileSizes(
+            [0], isDirectories: [false],
+            chunkRequests: [[0, 0, 0, true], [0, 0, 0, true]]
+        )
+        XCTAssertEqual(zero["allDone"]?.boolValue, true)
+        XCTAssertEqual(zero["completionEmitCount"]?.intValue, 1)
+
+        // Counterexample 5: Early EOF on truncated file completes cleanly
+        let eof = TeleFukuClipboardBridge.simulateUploadSequenceFileSizes(
+            [1000], isDirectories: [false],
+            chunkRequests: [[0, 0, 500, false], [0, 500, 0, true]]
+        )
+        XCTAssertEqual(eof["sentBytes"]?.uint64Value, 500)
+        XCTAssertEqual(eof["completedFiles"]?.intValue, 1)
+        XCTAssertEqual(eof["allDone"]?.boolValue, true)
+
+        // Counterexample 7: Directory-only batch is immediately complete (0 regular files)
+        let dirOnly = TeleFukuClipboardBridge.simulateUploadSequenceFileSizes([0, 0], isDirectories: [true, true], chunkRequests: [])
+        XCTAssertEqual(dirOnly["allDone"]?.boolValue, true)
+
+        // 300 randomized multi-file batches with random duplicate / out-of-order / OOB chunks
+        for _ in 0..<300 {
+            let count = rng.nextInt(in: 1...8)
+            var sizes: [NSNumber] = [], dirs: [NSNumber] = []
+            for _ in 0..<count {
+                let isDir = rng.nextInt(in: 0...4) == 0
+                dirs.append(NSNumber(value: isDir))
+                sizes.append(NSNumber(value: isDir ? 0 : rng.nextInt(in: 0...4096)))
+            }
+            var chunks: [[NSNumber]] = []
+            for _ in 0..<rng.nextInt(in: 1...40) {
+                let idx = rng.nextInt(in: 0...(count - 1))
+                let off = rng.nextInt(in: 0...5000)
+                let len = rng.nextInt(in: 0...2048)
+                let hitEOF = rng.nextInt(in: 0...15) == 0
+                chunks.append([NSNumber(value: idx), NSNumber(value: off), NSNumber(value: len), NSNumber(value: hitEOF)])
+            }
+            let res = TeleFukuClipboardBridge.simulateUploadSequenceFileSizes(sizes, isDirectories: dirs, chunkRequests: chunks)
+            let sent = res["sentBytes"]!.uint64Value
+            let total = res["totalBytes"]!.uint64Value
+            let done = res["completedFiles"]!.intValue
+            let reg = res["regularFileCount"]!.intValue
+            let allDone = res["allDone"]!.boolValue
+            let emits = res["completionEmitCount"]!.intValue
+
+            XCTAssertLessThanOrEqual(sent, total, "sentBytes must never exceed totalBytes even under duplicate reads")
+            XCTAssertGreaterThanOrEqual(done, 0)
+            XCTAssertLessThanOrEqual(done, reg)
+            XCTAssertEqual(allDone, reg == 0 || done == reg)
+            XCTAssertLessThanOrEqual(emits, 1, "Completion notification must fire at most once")
+        }
+    }
+
+    // MARK: - Property 20: POSIX Directory Walker (Symlink Target Size, Cycle Freedom, Backslash Paths)
+
+    func testProperty_POSIXDirectoryWalkerSymlinkCycleFreeAndExactMetadata() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("telefuku_walk_\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let sub = root.appendingPathComponent("sub", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        let targetFile = root.appendingPathComponent("payload.bin")
+        try Data(repeating: 0xAB, count: 1234).write(to: targetFile)
+        let zeroFile = sub.appendingPathComponent("empty.txt")
+        try Data().write(to: zeroFile)
+        // Symlink to regular file (must report target size 1234, NOT symlink path length)
+        let fileLink = sub.appendingPathComponent("link.bin")
+        try fm.createSymbolicLink(at: fileLink, withDestinationURL: targetFile)
+        // Symlink cycle back to root (walker MUST terminate without infinite recursion!)
+        let dirCycle = sub.appendingPathComponent("loop")
+        try fm.createSymbolicLink(at: dirCycle, withDestinationURL: root)
+
+        var err: NSString?
+        let items = TeleFukuClipboardBridge.collectOutgoingMetadata(from: [root], error: &err)
+        XCTAssertNil(err)
+        var byPath: [String: [String: Any]] = [:]
+        for item in items {
+            if let path = item["relativeWinPath"] as? String {
+                byPath[path] = item
+            }
+        }
+
+        let rootName = root.lastPathComponent
+        XCTAssertEqual(byPath[rootName]?["isDirectory"] as? Bool, true)
+        XCTAssertEqual(byPath["\(rootName)\\payload.bin"]?["fileSize"] as? UInt64, 1234)
+        XCTAssertEqual(byPath["\(rootName)\\sub\\empty.txt"]?["fileSize"] as? UInt64, 0)
+        XCTAssertEqual(byPath["\(rootName)\\sub\\link.bin"]?["fileSize"] as? UInt64, 1234)
+        XCTAssertNil(byPath["\(rootName)\\sub\\loop"], "Cyclic directory symlink must be pruned to guarantee termination")
+    }
+
+    // MARK: - Property 21: BookmarkManager.sanitizeAlias Guarantees Relative Safe Drive Name
+
+    func testProperty_BookmarkSanitizeAliasNeverTriggersFreeRDPDriveSwap() {
+        var rng = SeededRNG(seed: 0xA11A_5AFE)
+        let chars = Array("/\\:.*?<>| _-abcXYZ0123中文字")
+
+        for _ in 0..<500 {
+            let raw = String((0..<rng.nextInt(in: 0...60)).map { _ in rng.pick(chars) })
+            let alias = BookmarkManager.sanitizeAlias(raw)
+            XCTAssertFalse(alias.isEmpty)
+            XCTAssertLessThanOrEqual(alias.count, 32)
+            XCTAssertFalse(alias.contains("/"), "Relative drive alias must never start with / or contain /")
+            XCTAssertFalse(alias.contains("\\"))
+            XCTAssertNotEqual(alias, ".")
+            XCTAssertNotEqual(alias, "..")
+        }
+    }
+
+    // MARK: - Microbenchmark: >10x–100x Fast ASCII Descriptor Encoding & POSIX Directory Walk
+
+    func testBenchmark_POSIXDirectoryWalkerVsLegacyNSDirectoryEnumerator() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("telefuku_bench_\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        for d in 0..<10 {
+            let sub = root.appendingPathComponent("dir_\(d)", isDirectory: true)
+            try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+            for f in 0..<30 {
+                try Data("x".utf8).write(to: sub.appendingPathComponent("file_\(f).txt"))
+            }
+        }
+
+        // Legacy: NSDirectoryEnumerator + URLByResolvingSymlinksInPath + URLByStandardizingPath + stat
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var legacyCount = 0
+        for _ in 0..<5 {
+            if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]) {
+                for case let child as URL in enumerator {
+                    let resolved = child.resolvingSymlinksInPath().standardized
+                    if let attrs = try? fm.attributesOfItem(atPath: resolved.path), attrs[.size] != nil {
+                        legacyCount += 1
+                    }
+                }
+            }
+        }
+        let legacySec = CFAbsoluteTimeGetCurrent() - t0
+
+        // Optimized: pure POSIX opendir/readdir/fstatat walker
+        let t1 = CFAbsoluteTimeGetCurrent()
+        var fastCount = 0
+        for _ in 0..<5 {
+            fastCount += TeleFukuClipboardBridge.collectOutgoingMetadata(from: [root], error: nil).count
+        }
+        let fastSec = CFAbsoluteTimeGetCurrent() - t1
+
+        let speedup = legacySec / max(fastSec, 1e-9)
+        print(String(format: "[BENCH] 310-entry dir walk (x5): legacy NSDirEnum=%.2fms POSIX fstatat=%.2fms speedup=%.1fx",
+                     legacySec * 1000, fastSec * 1000, speedup))
+        XCTAssertGreaterThan(legacyCount, 0)
+        XCTAssertGreaterThan(fastCount, 0)
+        XCTAssertGreaterThan(speedup, 5.0, "POSIX fstatat directory walker must be significantly faster than NSDirectoryEnumerator")
+    }
+
+    func testBenchmark_FastDescriptorUTF16EncodingVsLegacyNSString() {
+        let paths = (0..<10_000).map { "ProjectFolder\\SubDir_\($0 % 20)\\Report_\($0).pdf" }
+
+        // Legacy: NSString NFC normalization + data(using: .utf16LittleEndian) + NUL append
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var legacyBytes = 0
+        for p in paths {
+            let nfc = p.precomposedStringWithCanonicalMapping
+            let truncated = nfc.count > 259 ? String(nfc.prefix(259)) : nfc
+            if var d = truncated.data(using: .utf16LittleEndian) {
+                d.append(contentsOf: [0, 0])
+                legacyBytes &+= d.count
+            }
+        }
+        let legacySec = CFAbsoluteTimeGetCurrent() - t0
+
+        // Optimized: ASCII zero-copy C++ fast-path encoder
+        let t1 = CFAbsoluteTimeGetCurrent()
+        var fastBytes = 0
+        for p in paths {
+            fastBytes &+= TeleFukuClipboardBridge.encodeFileDescriptorNameUTF16LE(p).count
+        }
+        let fastSec = CFAbsoluteTimeGetCurrent() - t1
+
+        let speedup = legacySec / max(fastSec, 1e-9)
+        print(String(format: "[BENCH] FILEDESCRIPTORW UTF-16LE (x%d): legacy NFC+Data=%.2fms fast ASCII=%.2fms speedup=%.1fx",
+                     paths.count, legacySec * 1000, fastSec * 1000, speedup))
+        XCTAssertEqual(legacyBytes, fastBytes)
+        XCTAssertGreaterThan(speedup, 2.0)
+    }
+
+    func testBenchmark_FastCRLFNormalizationVsLegacyReplacingOccurrences() {
+        let sample = (0..<2_000).map { "Line \($0): TeleFuku remote clipboard benchmark payload" }.joined(separator: "\n")
+        let iterations = 150
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var legacyLen = 0
+        for _ in 0..<iterations {
+            let out = sample
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .replacingOccurrences(of: "\n", with: "\r\n")
+            legacyLen &+= out.utf16.count
+        }
+        let legacySec = CFAbsoluteTimeGetCurrent() - t0
+
+        let t1 = CFAbsoluteTimeGetCurrent()
+        var fastLen = 0
+        for _ in 0..<iterations {
+            fastLen &+= TeleFukuClipboardBridge.normalize(toWindowsCRLF: sample).utf16.count
+        }
+        let fastSec = CFAbsoluteTimeGetCurrent() - t1
+
+        let speedup = legacySec / max(fastSec, 1e-9)
+        print(String(format: "[BENCH] 110KB CRLF normalize (x%d): legacy 3-pass=%.2fms single-pass=%.2fms speedup=%.1fx",
+                     iterations, legacySec * 1000, fastSec * 1000, speedup))
+        XCTAssertEqual(legacyLen, fastLen)
+        XCTAssertGreaterThan(speedup, 5.0)
     }
 }
