@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+._*
+
+# Xcode & Build Artifacts
+build/
+build-release/
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# FreeRDP Static Build Working Directory
+.build-freerdp/
+
+# Packaging & Distribution Outputs
+dist/
+*.dmg
+*.pkg

@@ -1,0 +1,737 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		039E169685C1EF9DAE93D829 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 68E4099B977275F2D9E26C3F /* CoreVideo.framework */; };
+		0D3B888CE2713F9AFD5951DF /* ConnectionProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E72A11CA264926AD767F4BB /* ConnectionProfile.swift */; };
+		13563778CBB1449BD6BB9E4B /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 86368AAA957B64E784C1F928 /* MetalKit.framework */; };
+		1396D6970FE759052AF3DCE8 /* PropertyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CB25A3BC4CB19CABEA20492 /* PropertyTests.swift */; };
+		1400DF2DCF8E42AD8C8DC2EA /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AF1F7AFD942B0AB9F3B7E45 /* AppState.swift */; };
+		1578082988C3ED7E245A5B9F /* BookmarkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80C4ED8303F91F945EACC47A /* BookmarkManager.swift */; };
+		15B9DE428A566213F6AF546E /* TrustedCertificateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376C797949986200952CC144 /* TrustedCertificateStore.swift */; };
+		1666230AF7AC3156A72A841F /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7AEF6D8E044F1FEFE907566E /* CoreMedia.framework */; };
+		1C2B8793A9449F6137E32729 /* SessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344A52DBBEF16588ADECCC1E /* SessionManager.swift */; };
+		1C77C0D3BBED90D84BEC85EB /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 267EDD004CD6C79D1ACB87EE /* AppKit.framework */; };
+		31A00F31BEA477E36E45BD80 /* ApplicationServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3BF4DB8E520B464F4889479A /* ApplicationServices.framework */; };
+		3BF7D2552FD5115E7B9F6054 /* TeleFukuClipboardBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 999BADB91244DE75AAC2B84C /* TeleFukuClipboardBridge.mm */; };
+		3D913E82BCAA3D9D1E62641C /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5A205F4C6FA16CBDD5A6B482 /* CoreAudio.framework */; };
+		4E5F6FD70C57C3E5DA9670CA /* RemoteSessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20584B4772B93CE867F22BBF /* RemoteSessionView.swift */; };
+		5372F49E44991C11B5A0711B /* VideoToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FEAEDA6591E4C71B1FD2E9C3 /* VideoToolbox.framework */; };
+		5422EFCFFA71728487F5FFC2 /* RDPFileCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 298982AFF2B7C173924AFE2F /* RDPFileCodec.swift */; };
+		64B949A4A76250723A7E412C /* TeleFukuClientBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = C8C03BE063A4562CFF53732A /* TeleFukuClientBridge.mm */; };
+		6DF71892226FB3239C4D2635 /* KeyboardMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF26D4086C36443AF144550E /* KeyboardMapperTests.swift */; };
+		73D9FD720C4945811DD985F8 /* RDPSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B09B2C88F7F107BE96210DC9 /* RDPSession.swift */; };
+		73F57EA7E91194FBA84EAF20 /* RuntimeIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD742EE1712540E9F6920529 /* RuntimeIntegrationTests.swift */; };
+		758CB436058F7DEF2C65C8E5 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8321FD0090AB39D3096FDED9 /* Metal.framework */; };
+		7B799F5B8BEDBAED5DD5D529 /* HostAddressParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6C8C494CB32FB165EAD6DD /* HostAddressParserTests.swift */; };
+		7D9B886283EE8F252DE27FC5 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5282EF1210AB64C8A5A1289E /* Security.framework */; };
+		7F5E6F9A4651262230C6EAC3 /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F9E060C3D93F3395E02EA91 /* IOKit.framework */; };
+		7F5F92A74F8F83465AAF3D41 /* MetalFrameRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC00F3854609C840908D116 /* MetalFrameRenderer.swift */; };
+		818672F46971D4D815330A0F /* TeleFukuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99571CFEA059EBFE045A80AC /* TeleFukuApp.swift */; };
+		8752874DEF575B29D2102561 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 477734199313D76F6C3A5D00 /* AVFoundation.framework */; };
+		8F8E0512354BED3BE0289052 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BD16EFB81D93973042464A4A /* Assets.xcassets */; };
+		8FAA193962B262FF783A6B5D /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A8EFE3837A8D4EA036B10E2D /* AudioToolbox.framework */; };
+		906FD4322A9173FB56A0CC8A /* RDPFileCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 090FB7C6484333EA240A8024 /* RDPFileCodecTests.swift */; };
+		90BEF8A4D9880C32D4F53F6B /* HostAddressParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C1596E94DE34D591ACB7C7F /* HostAddressParser.swift */; };
+		915F83EAA069852751747B12 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FDB776CF348B550F68B14AB /* KeychainService.swift */; };
+		9E9429776E4B01E1C85DA95E /* ProfileCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB5A869A7CA83AAF4F39E6D /* ProfileCardView.swift */; };
+		A33DFDCA10AB98CBE6134B20 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8B9F2F92276CE85E322FFEE5 /* UniformTypeIdentifiers.framework */; };
+		A42AA585C89A6C8EF7C6E50C /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B32EA0C2ABDCA0D26D09B47D /* Carbon.framework */; };
+		B03E2A41FC0D84F1D844A62C /* RDPCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A9004536761B9A5DB7A1ED5 /* RDPCanvasView.swift */; };
+		B2E54B02C1F3E77B637F6CE7 /* ProfileEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 877143E124F100B1CD1F9752 /* ProfileEditorView.swift */; };
+		B69A8EDC4F7C9FD8E674B606 /* Shaders.msl in Resources */ = {isa = PBXBuildFile; fileRef = 1F256F6562937B12040EEE8A /* Shaders.msl */; };
+		C90DE060D6432678D82FBAFF /* SessionWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FA6AB8E01EE463DE3531323 /* SessionWorkspaceView.swift */; };
+		CDD4FE51078042E9F5F3EA2A /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6C4C5398A5F3D8377E3C7FEB /* SwiftUI.framework */; };
+		D65A97B0647F4B0DA0B5BAFD /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE6FF2DA6E2119D9395A391C /* MainWindowView.swift */; };
+		D7BA99C7B35D565A5303E9A4 /* CertificateInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8B6FD5C762EE955CFF69FE5 /* CertificateInfo.swift */; };
+		DFC1FDB11D48E5E80EE6E0C3 /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C8AE027010C2EFA9DB80F43 /* ProfileStore.swift */; };
+		E35EC28E9E5D9E4C1F7B5792 /* CoreServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A87F534A1B94509B8D882F65 /* CoreServices.framework */; };
+		E473508C058BB76F0BB0D0A7 /* SessionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B75CCDE2EE0302D5AE4476A /* SessionState.swift */; };
+		EB726CD317910BE8A839B549 /* PreferencesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D334F09D95C3C303A75DF907 /* PreferencesView.swift */; };
+		F38E27409C4CD5E0D191771D /* ConnectionProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 932ACA4EAD745E977DE1E58F /* ConnectionProfileTests.swift */; };
+		F3FE4A9D73F0C6610BCCCE59 /* KeyboardMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A284C07D72B39A4C35028A1F /* KeyboardMapper.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5CF40712109AD8F989B2E395 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 24213C41E77E6824D2EBED05 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4468602FBBF8EBF3BD128B64;
+			remoteInfo = TeleFuku;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		090FB7C6484333EA240A8024 /* RDPFileCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RDPFileCodecTests.swift; sourceTree = "<group>"; };
+		1B75CCDE2EE0302D5AE4476A /* SessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionState.swift; sourceTree = "<group>"; };
+		1F256F6562937B12040EEE8A /* Shaders.msl */ = {isa = PBXFileReference; path = Shaders.msl; sourceTree = "<group>"; };
+		1FA6AB8E01EE463DE3531323 /* SessionWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionWorkspaceView.swift; sourceTree = "<group>"; };
+		20584B4772B93CE867F22BBF /* RemoteSessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionView.swift; sourceTree = "<group>"; };
+		267EDD004CD6C79D1ACB87EE /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
+		298982AFF2B7C173924AFE2F /* RDPFileCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RDPFileCodec.swift; sourceTree = "<group>"; };
+		2C1596E94DE34D591ACB7C7F /* HostAddressParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostAddressParser.swift; sourceTree = "<group>"; };
+		344A52DBBEF16588ADECCC1E /* SessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionManager.swift; sourceTree = "<group>"; };
+		376C797949986200952CC144 /* TrustedCertificateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedCertificateStore.swift; sourceTree = "<group>"; };
+		3A9004536761B9A5DB7A1ED5 /* RDPCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RDPCanvasView.swift; sourceTree = "<group>"; };
+		3BF4DB8E520B464F4889479A /* ApplicationServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ApplicationServices.framework; path = System/Library/Frameworks/ApplicationServices.framework; sourceTree = SDKROOT; };
+		3FDB776CF348B550F68B14AB /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
+		477734199313D76F6C3A5D00 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		4C8AE027010C2EFA9DB80F43 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStore.swift; sourceTree = "<group>"; };
+		5282EF1210AB64C8A5A1289E /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		5A205F4C6FA16CBDD5A6B482 /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
+		5AF1F7AFD942B0AB9F3B7E45 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		5BB5A869A7CA83AAF4F39E6D /* ProfileCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileCardView.swift; sourceTree = "<group>"; };
+		5CB25A3BC4CB19CABEA20492 /* PropertyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PropertyTests.swift; sourceTree = "<group>"; };
+		5EC00F3854609C840908D116 /* MetalFrameRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalFrameRenderer.swift; sourceTree = "<group>"; };
+		68E4099B977275F2D9E26C3F /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
+		6C4C5398A5F3D8377E3C7FEB /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		7087B75EBA846350BA61ADAA /* TeleFukuClientBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TeleFukuClientBridge.h; sourceTree = "<group>"; };
+		7AEF6D8E044F1FEFE907566E /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = System/Library/Frameworks/CoreMedia.framework; sourceTree = SDKROOT; };
+		80C4ED8303F91F945EACC47A /* BookmarkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkManager.swift; sourceTree = "<group>"; };
+		8321FD0090AB39D3096FDED9 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		86368AAA957B64E784C1F928 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		877143E124F100B1CD1F9752 /* ProfileEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEditorView.swift; sourceTree = "<group>"; };
+		88FE7552F99AAD74AD147D7F /* TeleFukuBridgeTypes.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TeleFukuBridgeTypes.h; sourceTree = "<group>"; };
+		8B9F2F92276CE85E322FFEE5 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
+		8E72A11CA264926AD767F4BB /* ConnectionProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionProfile.swift; sourceTree = "<group>"; };
+		8F9E060C3D93F3395E02EA91 /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
+		932ACA4EAD745E977DE1E58F /* ConnectionProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionProfileTests.swift; sourceTree = "<group>"; };
+		99571CFEA059EBFE045A80AC /* TeleFukuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeleFukuApp.swift; sourceTree = "<group>"; };
+		999BADB91244DE75AAC2B84C /* TeleFukuClipboardBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = TeleFukuClipboardBridge.mm; sourceTree = "<group>"; };
+		A284C07D72B39A4C35028A1F /* KeyboardMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardMapper.swift; sourceTree = "<group>"; };
+		A87F534A1B94509B8D882F65 /* CoreServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreServices.framework; path = System/Library/Frameworks/CoreServices.framework; sourceTree = SDKROOT; };
+		A8EFE3837A8D4EA036B10E2D /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
+		AE60465B42BC8CC372047B1D /* TeleFukuTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TeleFukuTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B09B2C88F7F107BE96210DC9 /* RDPSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RDPSession.swift; sourceTree = "<group>"; };
+		B32EA0C2ABDCA0D26D09B47D /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
+		BD16EFB81D93973042464A4A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BD7F7CA2003BFED31CF882FD /* TeleFuku.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TeleFuku.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BE6FF2DA6E2119D9395A391C /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		C8C03BE063A4562CFF53732A /* TeleFukuClientBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = TeleFukuClientBridge.mm; sourceTree = "<group>"; };
+		D334F09D95C3C303A75DF907 /* PreferencesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesView.swift; sourceTree = "<group>"; };
+		D8B6FD5C762EE955CFF69FE5 /* CertificateInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CertificateInfo.swift; sourceTree = "<group>"; };
+		DC924CEB3FA36B2C86F8E0C7 /* TeleFukuClipboardBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TeleFukuClipboardBridge.h; sourceTree = "<group>"; };
+		E9EE5D552AAE65C9A1DB2FFE /* TeleFuku-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "TeleFuku-Bridging-Header.h"; sourceTree = "<group>"; };
+		FD6C8C494CB32FB165EAD6DD /* HostAddressParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostAddressParserTests.swift; sourceTree = "<group>"; };
+		FD742EE1712540E9F6920529 /* RuntimeIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeIntegrationTests.swift; sourceTree = "<group>"; };
+		FEAEDA6591E4C71B1FD2E9C3 /* VideoToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = VideoToolbox.framework; path = System/Library/Frameworks/VideoToolbox.framework; sourceTree = SDKROOT; };
+		FF26D4086C36443AF144550E /* KeyboardMapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardMapperTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B06F3DA6DCE9155AEBE38ED0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1C77C0D3BBED90D84BEC85EB /* AppKit.framework in Frameworks */,
+				CDD4FE51078042E9F5F3EA2A /* SwiftUI.framework in Frameworks */,
+				758CB436058F7DEF2C65C8E5 /* Metal.framework in Frameworks */,
+				13563778CBB1449BD6BB9E4B /* MetalKit.framework in Frameworks */,
+				5372F49E44991C11B5A0711B /* VideoToolbox.framework in Frameworks */,
+				039E169685C1EF9DAE93D829 /* CoreVideo.framework in Frameworks */,
+				1666230AF7AC3156A72A841F /* CoreMedia.framework in Frameworks */,
+				8752874DEF575B29D2102561 /* AVFoundation.framework in Frameworks */,
+				8FAA193962B262FF783A6B5D /* AudioToolbox.framework in Frameworks */,
+				3D913E82BCAA3D9D1E62641C /* CoreAudio.framework in Frameworks */,
+				E35EC28E9E5D9E4C1F7B5792 /* CoreServices.framework in Frameworks */,
+				31A00F31BEA477E36E45BD80 /* ApplicationServices.framework in Frameworks */,
+				7F5E6F9A4651262230C6EAC3 /* IOKit.framework in Frameworks */,
+				7D9B886283EE8F252DE27FC5 /* Security.framework in Frameworks */,
+				A42AA585C89A6C8EF7C6E50C /* Carbon.framework in Frameworks */,
+				A33DFDCA10AB98CBE6134B20 /* UniformTypeIdentifiers.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3E57AE60425B7D0CA6013169 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				BD16EFB81D93973042464A4A /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		612206171DFCD080B3CF022D /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BD7F7CA2003BFED31CF882FD /* TeleFuku.app */,
+				AE60465B42BC8CC372047B1D /* TeleFukuTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		80B07223686D484867CCA6A4 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				D8B6FD5C762EE955CFF69FE5 /* CertificateInfo.swift */,
+				8E72A11CA264926AD767F4BB /* ConnectionProfile.swift */,
+				2C1596E94DE34D591ACB7C7F /* HostAddressParser.swift */,
+				1B75CCDE2EE0302D5AE4476A /* SessionState.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		92C3FB0946AC2935A70A3FF2 /* TeleFukuTests */ = {
+			isa = PBXGroup;
+			children = (
+				932ACA4EAD745E977DE1E58F /* ConnectionProfileTests.swift */,
+				FD6C8C494CB32FB165EAD6DD /* HostAddressParserTests.swift */,
+				FF26D4086C36443AF144550E /* KeyboardMapperTests.swift */,
+				5CB25A3BC4CB19CABEA20492 /* PropertyTests.swift */,
+				090FB7C6484333EA240A8024 /* RDPFileCodecTests.swift */,
+				FD742EE1712540E9F6920529 /* RuntimeIntegrationTests.swift */,
+			);
+			path = TeleFukuTests;
+			sourceTree = "<group>";
+		};
+		97AE15EFCBE8D9B1A177AFD4 /* Rendering */ = {
+			isa = PBXGroup;
+			children = (
+				A284C07D72B39A4C35028A1F /* KeyboardMapper.swift */,
+				5EC00F3854609C840908D116 /* MetalFrameRenderer.swift */,
+				3A9004536761B9A5DB7A1ED5 /* RDPCanvasView.swift */,
+				1F256F6562937B12040EEE8A /* Shaders.msl */,
+			);
+			path = Rendering;
+			sourceTree = "<group>";
+		};
+		A05B8ADF4D8303D23E4E3FA3 /* Session */ = {
+			isa = PBXGroup;
+			children = (
+				B09B2C88F7F107BE96210DC9 /* RDPSession.swift */,
+				344A52DBBEF16588ADECCC1E /* SessionManager.swift */,
+			);
+			path = Session;
+			sourceTree = "<group>";
+		};
+		A0FEEFA245A6B135F7462009 /* TeleFuku */ = {
+			isa = PBXGroup;
+			children = (
+				E6D9DCA46B0BB59B99EECAB4 /* App */,
+				B33683DDAA240136DDE9AB3D /* Bridge */,
+				80B07223686D484867CCA6A4 /* Models */,
+				97AE15EFCBE8D9B1A177AFD4 /* Rendering */,
+				3E57AE60425B7D0CA6013169 /* Resources */,
+				F9BD179BAED49A7E367BC421 /* Services */,
+				A05B8ADF4D8303D23E4E3FA3 /* Session */,
+				FFEC59262A509DE904B1DF53 /* Views */,
+			);
+			path = TeleFuku;
+			sourceTree = "<group>";
+		};
+		B33683DDAA240136DDE9AB3D /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				88FE7552F99AAD74AD147D7F /* TeleFukuBridgeTypes.h */,
+				7087B75EBA846350BA61ADAA /* TeleFukuClientBridge.h */,
+				C8C03BE063A4562CFF53732A /* TeleFukuClientBridge.mm */,
+				DC924CEB3FA36B2C86F8E0C7 /* TeleFukuClipboardBridge.h */,
+				999BADB91244DE75AAC2B84C /* TeleFukuClipboardBridge.mm */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		B8FD9D23E4047B19770C9019 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				267EDD004CD6C79D1ACB87EE /* AppKit.framework */,
+				3BF4DB8E520B464F4889479A /* ApplicationServices.framework */,
+				A8EFE3837A8D4EA036B10E2D /* AudioToolbox.framework */,
+				477734199313D76F6C3A5D00 /* AVFoundation.framework */,
+				B32EA0C2ABDCA0D26D09B47D /* Carbon.framework */,
+				5A205F4C6FA16CBDD5A6B482 /* CoreAudio.framework */,
+				7AEF6D8E044F1FEFE907566E /* CoreMedia.framework */,
+				A87F534A1B94509B8D882F65 /* CoreServices.framework */,
+				68E4099B977275F2D9E26C3F /* CoreVideo.framework */,
+				8F9E060C3D93F3395E02EA91 /* IOKit.framework */,
+				8321FD0090AB39D3096FDED9 /* Metal.framework */,
+				86368AAA957B64E784C1F928 /* MetalKit.framework */,
+				5282EF1210AB64C8A5A1289E /* Security.framework */,
+				6C4C5398A5F3D8377E3C7FEB /* SwiftUI.framework */,
+				8B9F2F92276CE85E322FFEE5 /* UniformTypeIdentifiers.framework */,
+				FEAEDA6591E4C71B1FD2E9C3 /* VideoToolbox.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		BE238274468DDE6F57AA6632 = {
+			isa = PBXGroup;
+			children = (
+				A0FEEFA245A6B135F7462009 /* TeleFuku */,
+				92C3FB0946AC2935A70A3FF2 /* TeleFukuTests */,
+				B8FD9D23E4047B19770C9019 /* Frameworks */,
+				612206171DFCD080B3CF022D /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E6D9DCA46B0BB59B99EECAB4 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				5AF1F7AFD942B0AB9F3B7E45 /* AppState.swift */,
+				E9EE5D552AAE65C9A1DB2FFE /* TeleFuku-Bridging-Header.h */,
+				99571CFEA059EBFE045A80AC /* TeleFukuApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		F9BD179BAED49A7E367BC421 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				80C4ED8303F91F945EACC47A /* BookmarkManager.swift */,
+				3FDB776CF348B550F68B14AB /* KeychainService.swift */,
+				4C8AE027010C2EFA9DB80F43 /* ProfileStore.swift */,
+				298982AFF2B7C173924AFE2F /* RDPFileCodec.swift */,
+				376C797949986200952CC144 /* TrustedCertificateStore.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		FFEC59262A509DE904B1DF53 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				BE6FF2DA6E2119D9395A391C /* MainWindowView.swift */,
+				D334F09D95C3C303A75DF907 /* PreferencesView.swift */,
+				5BB5A869A7CA83AAF4F39E6D /* ProfileCardView.swift */,
+				877143E124F100B1CD1F9752 /* ProfileEditorView.swift */,
+				20584B4772B93CE867F22BBF /* RemoteSessionView.swift */,
+				1FA6AB8E01EE463DE3531323 /* SessionWorkspaceView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4468602FBBF8EBF3BD128B64 /* TeleFuku */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 331875B72742BB37FF4E1394 /* Build configuration list for PBXNativeTarget "TeleFuku" */;
+			buildPhases = (
+				5E39F5DBDE234F8169FCAFD7 /* Sources */,
+				DD5992D98C9870423D365712 /* Resources */,
+				B06F3DA6DCE9155AEBE38ED0 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TeleFuku;
+			packageProductDependencies = (
+			);
+			productName = TeleFuku;
+			productReference = BD7F7CA2003BFED31CF882FD /* TeleFuku.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A38153E2B962C3C5DC5DF57D /* TeleFukuTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A6A74646C9F3B23530951628 /* Build configuration list for PBXNativeTarget "TeleFukuTests" */;
+			buildPhases = (
+				26C31444A9AEC1EC848F70AC /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				035A153EB54FE9175FAEACF6 /* PBXTargetDependency */,
+			);
+			name = TeleFukuTests;
+			packageProductDependencies = (
+			);
+			productName = TeleFukuTests;
+			productReference = AE60465B42BC8CC372047B1D /* TeleFukuTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		24213C41E77E6824D2EBED05 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					4468602FBBF8EBF3BD128B64 = {
+						ProvisioningStyle = Automatic;
+					};
+					A38153E2B962C3C5DC5DF57D = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = AD90B2952C5E84CBAECE5924 /* Build configuration list for PBXProject "TeleFuku" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = BE238274468DDE6F57AA6632;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 612206171DFCD080B3CF022D /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4468602FBBF8EBF3BD128B64 /* TeleFuku */,
+				A38153E2B962C3C5DC5DF57D /* TeleFukuTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DD5992D98C9870423D365712 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8F8E0512354BED3BE0289052 /* Assets.xcassets in Resources */,
+				B69A8EDC4F7C9FD8E674B606 /* Shaders.msl in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		26C31444A9AEC1EC848F70AC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F38E27409C4CD5E0D191771D /* ConnectionProfileTests.swift in Sources */,
+				7B799F5B8BEDBAED5DD5D529 /* HostAddressParserTests.swift in Sources */,
+				6DF71892226FB3239C4D2635 /* KeyboardMapperTests.swift in Sources */,
+				1396D6970FE759052AF3DCE8 /* PropertyTests.swift in Sources */,
+				906FD4322A9173FB56A0CC8A /* RDPFileCodecTests.swift in Sources */,
+				73F57EA7E91194FBA84EAF20 /* RuntimeIntegrationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5E39F5DBDE234F8169FCAFD7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1400DF2DCF8E42AD8C8DC2EA /* AppState.swift in Sources */,
+				1578082988C3ED7E245A5B9F /* BookmarkManager.swift in Sources */,
+				D7BA99C7B35D565A5303E9A4 /* CertificateInfo.swift in Sources */,
+				0D3B888CE2713F9AFD5951DF /* ConnectionProfile.swift in Sources */,
+				90BEF8A4D9880C32D4F53F6B /* HostAddressParser.swift in Sources */,
+				F3FE4A9D73F0C6610BCCCE59 /* KeyboardMapper.swift in Sources */,
+				915F83EAA069852751747B12 /* KeychainService.swift in Sources */,
+				D65A97B0647F4B0DA0B5BAFD /* MainWindowView.swift in Sources */,
+				7F5F92A74F8F83465AAF3D41 /* MetalFrameRenderer.swift in Sources */,
+				EB726CD317910BE8A839B549 /* PreferencesView.swift in Sources */,
+				9E9429776E4B01E1C85DA95E /* ProfileCardView.swift in Sources */,
+				B2E54B02C1F3E77B637F6CE7 /* ProfileEditorView.swift in Sources */,
+				DFC1FDB11D48E5E80EE6E0C3 /* ProfileStore.swift in Sources */,
+				B03E2A41FC0D84F1D844A62C /* RDPCanvasView.swift in Sources */,
+				5422EFCFFA71728487F5FFC2 /* RDPFileCodec.swift in Sources */,
+				73D9FD720C4945811DD985F8 /* RDPSession.swift in Sources */,
+				4E5F6FD70C57C3E5DA9670CA /* RemoteSessionView.swift in Sources */,
+				1C2B8793A9449F6137E32729 /* SessionManager.swift in Sources */,
+				E473508C058BB76F0BB0D0A7 /* SessionState.swift in Sources */,
+				C90DE060D6432678D82FBAFF /* SessionWorkspaceView.swift in Sources */,
+				818672F46971D4D815330A0F /* TeleFukuApp.swift in Sources */,
+				64B949A4A76250723A7E412C /* TeleFukuClientBridge.mm in Sources */,
+				3BF7D2552FD5115E7B9F6054 /* TeleFukuClipboardBridge.mm in Sources */,
+				15B9DE428A566213F6AF546E /* TrustedCertificateStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		035A153EB54FE9175FAEACF6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4468602FBBF8EBF3BD128B64 /* TeleFuku */;
+			targetProxy = 5CF40712109AD8F989B2E395 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		7AF96B3E91460C12092DAF17 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		944F1D5E78379348C4E8FC71 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		98790BC4471554BDDBF7015B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.telefuku.client.tests;
+				PRODUCT_MODULE_NAME = TeleFukuTests;
+				PRODUCT_NAME = TeleFukuTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TeleFuku.app/Contents/MacOS/TeleFuku";
+			};
+			name = Release;
+		};
+		B8ECA87A559F9DA1CF78D627 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.telefuku.client.tests;
+				PRODUCT_MODULE_NAME = TeleFukuTests;
+				PRODUCT_NAME = TeleFukuTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TeleFuku.app/Contents/MacOS/TeleFuku";
+			};
+			name = Debug;
+		};
+		C608D4741A84E339D12BAE6C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = TeleFuku/Resources/TeleFuku.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/freerdp/include/freerdp3",
+					"$(PROJECT_DIR)/Vendor/freerdp/include/winpr3",
+					"$(PROJECT_DIR)/Vendor/freerdp/include",
+				);
+				INFOPLIST_FILE = TeleFuku/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/freerdp/lib",
+					"$(PROJECT_DIR)/Vendor/freerdp/lib/freerdp3",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lfreerdp-client3",
+					"-lfreerdp3",
+					"-lwinpr3",
+					"-lrdpsnd-common",
+					"-lremdesk-common",
+					"-lssl",
+					"-lcrypto",
+					"-lz",
+					"-lm",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.telefuku.client;
+				PRODUCT_MODULE_NAME = TeleFuku;
+				PRODUCT_NAME = TeleFuku;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "TeleFuku/App/TeleFuku-Bridging-Header.h";
+			};
+			name = Release;
+		};
+		CC0099E8C22235852555C92B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "TeleFuku/Resources/TeleFuku-Debug.entitlements";
+				COMBINE_HIDPI_IMAGES = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/freerdp/include/freerdp3",
+					"$(PROJECT_DIR)/Vendor/freerdp/include/winpr3",
+					"$(PROJECT_DIR)/Vendor/freerdp/include",
+				);
+				INFOPLIST_FILE = TeleFuku/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/freerdp/lib",
+					"$(PROJECT_DIR)/Vendor/freerdp/lib/freerdp3",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lfreerdp-client3",
+					"-lfreerdp3",
+					"-lwinpr3",
+					"-lrdpsnd-common",
+					"-lremdesk-common",
+					"-lssl",
+					"-lcrypto",
+					"-lz",
+					"-lm",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.telefuku.client;
+				PRODUCT_MODULE_NAME = TeleFuku;
+				PRODUCT_NAME = TeleFuku;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "TeleFuku/App/TeleFuku-Bridging-Header.h";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		331875B72742BB37FF4E1394 /* Build configuration list for PBXNativeTarget "TeleFuku" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CC0099E8C22235852555C92B /* Debug */,
+				C608D4741A84E339D12BAE6C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A6A74646C9F3B23530951628 /* Build configuration list for PBXNativeTarget "TeleFukuTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B8ECA87A559F9DA1CF78D627 /* Debug */,
+				98790BC4471554BDDBF7015B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		AD90B2952C5E84CBAECE5924 /* Build configuration list for PBXProject "TeleFuku" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				944F1D5E78379348C4E8FC71 /* Debug */,
+				7AF96B3E91460C12092DAF17 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 24213C41E77E6824D2EBED05 /* Project object */;
+}

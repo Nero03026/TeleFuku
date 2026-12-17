@@ -1,0 +1,62 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexOut {
+    float4 position [[position]];
+    float2 texCoord;
+};
+
+struct RenderUniforms {
+    float2 scale;
+    float2 offset;
+    uint useNearestFilter;
+};
+
+vertex VertexOut rdpVertexShader(
+    uint vertexID [[vertex_id]],
+    constant RenderUniforms &uniforms [[buffer(0)]]
+) {
+    // Fullscreen triangle strip (4 vertices)
+    const float2 positions[4] = {
+        float2(-1.0, -1.0),
+        float2( 1.0, -1.0),
+        float2(-1.0,  1.0),
+        float2( 1.0,  1.0)
+    };
+    const float2 texCoords[4] = {
+        float2(0.0, 1.0),
+        float2(1.0, 1.0),
+        float2(0.0, 0.0),
+        float2(1.0, 0.0)
+    };
+
+    VertexOut out;
+    float2 scaled = positions[vertexID] * uniforms.scale + uniforms.offset;
+    out.position = float4(scaled, 0.0, 1.0);
+    out.texCoord = texCoords[vertexID];
+    return out;
+}
+
+fragment float4 rdpFragmentShader(
+    VertexOut in [[stage_in]],
+    texture2d<float, access::sample> frameTexture [[texture(0)]],
+    constant RenderUniforms &uniforms [[buffer(0)]]
+) {
+    constexpr sampler linearSampler(
+        mag_filter::linear,
+        min_filter::linear,
+        address::clamp_to_edge
+    );
+    constexpr sampler nearestSampler(
+        mag_filter::nearest,
+        min_filter::nearest,
+        address::clamp_to_edge
+    );
+
+    float4 color = uniforms.useNearestFilter != 0
+        ? frameTexture.sample(nearestSampler, in.texCoord)
+        : frameTexture.sample(linearSampler, in.texCoord);
+
+    // Force opaque alpha to avoid accidental macOS window translucency on 24/16-bit surfaces
+    return float4(color.rgb, 1.0);
+}
