@@ -208,3 +208,9 @@ Scripts/          # FreeRDP 靜態庫編譯、DMG／PKG 打包
 Vendor/freerdp/   # 預先編譯的 FreeRDP／OpenSSL 標頭與靜態庫
 project.yml       # XcodeGen 專案定義
 ```
+
+## 授權
+
+TeleFuku 採用 [MIT 授權](LICENSE)。
+
+安裝檔內含以靜態連結方式編譯的 FreeRDP 3.34.2 與 OpenSSL 3.5.10，兩者皆依 Apache License 2.0 散布，詳見 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 與 [`ThirdPartyLicenses/Apache-2.0.txt`](ThirdPartyLicenses/Apache-2.0.txt)。這些授權文件也會一併打包進 `TeleFuku.app/Contents/Resources/`。

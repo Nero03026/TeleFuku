@@ -33,6 +33,12 @@ targets:
           - "Rendering/Shaders.msl"
       - path: TeleFuku/Rendering/Shaders.msl
         buildPhase: resources
+      - path: LICENSE
+        buildPhase: resources
+      - path: ThirdPartyLicenses/Apache-2.0.txt
+        buildPhase: resources
+      - path: THIRD_PARTY_NOTICES.md
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: TeleFuku
