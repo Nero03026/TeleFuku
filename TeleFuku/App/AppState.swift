@@ -1,8 +1,6 @@
 import Foundation
-import Observation
 
 @MainActor
-@Observable
 public final class AppState {
     public let profileStore: ProfileStore
     public let sessionManager: SessionManager

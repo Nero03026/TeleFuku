@@ -38,7 +38,29 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var displayAddress: String {
-        HostAddressParser.format(hostname: connection.hostname, port: UInt16(clamping: connection.port))
+        let safePort: UInt16 = (connection.port > 0 && connection.port <= 65535)
+            ? UInt16(connection.port)
+            : HostAddressParser.defaultRDPPort
+        return HostAddressParser.format(hostname: connection.hostname, port: safePort)
+    }
+
+    public var normalizedGroup: String {
+        group.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func normalized() -> ConnectionProfile {
+        var copy = self
+        copy.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.group = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        if copy.group.isEmpty { copy.group = "預設群組" }
+        copy.connection.hostname = connection.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if copy.connection.port <= 0 || copy.connection.port > 65535 {
+            copy.connection.port = Int(HostAddressParser.defaultRDPPort)
+        }
+        copy.display.width = max(640, min(8192, copy.display.width))
+        copy.display.height = max(480, min(8192, copy.display.height))
+        if copy.name.isEmpty { copy.name = copy.connection.hostname.isEmpty ? "新增遠端連線" : copy.connection.hostname }
+        return copy
     }
 
     public func duplicated() -> ConnectionProfile {
@@ -49,7 +71,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-// MARK: - 3.1 Connection Settings
+// MARK: - Connection Settings
 
 public struct ConnectionSettings: Codable, Hashable, Sendable {
     public var hostname: String
@@ -90,7 +112,7 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
     }
 }
 
-// MARK: - 3.3 & 3.4 Display Settings
+// MARK: - Display Settings
 
 public enum DisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case windowed
@@ -104,6 +126,14 @@ public enum DisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .windowed: return "視窗模式 (Windowed)"
         case .fullScreen: return "全螢幕模式 (Full Screen)"
         case .allMonitors: return "多顯示器延伸模式 (Use All Monitors)"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .windowed: return "macwindow"
+        case .fullScreen: return "display"
+        case .allMonitors: return "display.2"
         }
     }
 }
@@ -136,7 +166,6 @@ public struct ResolutionPreset: Identifiable, Hashable, Sendable {
     public let width: Int
     public let height: Int
     public let label: String
-
     public var id: String { "\(width)x\(height)" }
 
     public static let presets: [ResolutionPreset] = [
@@ -172,13 +201,10 @@ public struct DisplaySettings: Codable, Hashable, Sendable {
     }
 }
 
-// MARK: - 3.5 Audio Settings
+// MARK: - Audio, Keyboard & Resource Settings
 
 public enum AudioOutputMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case local
-    case remote
-    case none
-
+    case local, remote, none
     public var id: String { rawValue }
 
     public var localizedTitle: String {
@@ -193,32 +219,20 @@ public enum AudioOutputMode: String, Codable, CaseIterable, Identifiable, Sendab
 public struct AudioSettings: Codable, Hashable, Sendable {
     public var outputMode: AudioOutputMode
     public var enableMicrophone: Bool
-
-    public init(
-        outputMode: AudioOutputMode = .local,
-        enableMicrophone: Bool = false
-    ) {
+    public init(outputMode: AudioOutputMode = .local, enableMicrophone: Bool = false) {
         self.outputMode = outputMode
         self.enableMicrophone = enableMicrophone
     }
 }
 
-// MARK: - 3.6 Keyboard Settings
-
 public struct KeyboardSettings: Codable, Hashable, Sendable {
     public var mapCommandToCtrl: Bool
     public var captureSystemShortcuts: Bool
-
-    public init(
-        mapCommandToCtrl: Bool = true,
-        captureSystemShortcuts: Bool = true
-    ) {
+    public init(mapCommandToCtrl: Bool = true, captureSystemShortcuts: Bool = true) {
         self.mapCommandToCtrl = mapCommandToCtrl
         self.captureSystemShortcuts = captureSystemShortcuts
     }
 }
-
-// MARK: - 3.7 Local Devices & Resources Settings
 
 public struct SharedFolder: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
@@ -241,9 +255,7 @@ public struct SharedFolder: Identifiable, Codable, Hashable, Sendable {
         self.bookmarkDataBase64 = bookmarkDataBase64
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, alias, path, readOnly, bookmarkDataBase64
-    }
+    enum CodingKeys: String, CodingKey { case id, alias, path, readOnly, bookmarkDataBase64 }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -258,25 +270,16 @@ public struct SharedFolder: Identifiable, Codable, Hashable, Sendable {
 public struct ResourcesSettings: Codable, Hashable, Sendable {
     public var enableClipboard: Bool
     public var sharedFolders: [SharedFolder]
-
-    public init(
-        enableClipboard: Bool = true,
-        sharedFolders: [SharedFolder] = []
-    ) {
+    public init(enableClipboard: Bool = true, sharedFolders: [SharedFolder] = []) {
         self.enableClipboard = enableClipboard
         self.sharedFolders = sharedFolders
     }
 }
 
-// MARK: - 3.8 Experience & Performance Settings
+// MARK: - Experience & Performance Settings
 
 public enum ConnectionSpeedPreset: String, Codable, CaseIterable, Identifiable, Sendable {
-    case auto
-    case lan
-    case broadband
-    case wan
-    case lowBandwidth
-
+    case auto, lan, broadband, wan, lowBandwidth
     public var id: String { rawValue }
 
     public var localizedTitle: String {
@@ -291,10 +294,7 @@ public enum ConnectionSpeedPreset: String, Codable, CaseIterable, Identifiable, 
 }
 
 public enum GraphicsCodecMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case avc420
-    case avc444
-    case progressive
-
+    case avc420, avc444, progressive
     public var id: String { rawValue }
 
     public var localizedTitle: String {
@@ -389,57 +389,14 @@ public struct ExperienceSettings: Codable, Hashable, Sendable {
 
     public mutating func applyPreset(_ newPreset: ConnectionSpeedPreset) {
         preset = newPreset
-        switch newPreset {
-        case .auto:
-            autoDetect = true
-            enableHardwareDecoding = true
-            graphicsCodecMode = .avc420
-            lowLatencyMode = true
-            showWallpaper = true
-            fontSmoothing = true
-            fullWindowDrag = false
-            menuAnimations = false
-            persistentBitmapCache = true
-        case .lan:
-            autoDetect = false
-            enableHardwareDecoding = true
-            graphicsCodecMode = .avc444
-            lowLatencyMode = true
-            showWallpaper = true
-            fontSmoothing = true
-            fullWindowDrag = true
-            menuAnimations = false
-            persistentBitmapCache = true
-        case .broadband:
-            autoDetect = false
-            enableHardwareDecoding = true
-            graphicsCodecMode = .avc420
-            lowLatencyMode = true
-            showWallpaper = true
-            fontSmoothing = true
-            fullWindowDrag = false
-            menuAnimations = false
-            persistentBitmapCache = true
-        case .wan:
-            autoDetect = false
-            enableHardwareDecoding = true
-            graphicsCodecMode = .avc420
-            lowLatencyMode = true
-            showWallpaper = false
-            fontSmoothing = true
-            fullWindowDrag = false
-            menuAnimations = false
-            persistentBitmapCache = true
-        case .lowBandwidth:
-            autoDetect = false
-            enableHardwareDecoding = true
-            graphicsCodecMode = .avc420
-            lowLatencyMode = true
-            showWallpaper = false
-            fontSmoothing = false
-            fullWindowDrag = false
-            menuAnimations = false
-            persistentBitmapCache = true
-        }
+        enableHardwareDecoding = true
+        lowLatencyMode = true
+        menuAnimations = false
+        persistentBitmapCache = true
+        autoDetect = (newPreset == .auto)
+        graphicsCodecMode = (newPreset == .lan) ? .avc444 : .avc420
+        showWallpaper = (newPreset == .auto || newPreset == .lan || newPreset == .broadband)
+        fontSmoothing = (newPreset != .lowBandwidth)
+        fullWindowDrag = (newPreset == .lan)
     }
 }

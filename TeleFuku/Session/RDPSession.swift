@@ -3,38 +3,81 @@ import AppKit
 import Foundation
 import Observation
 
+/// Pure, provably terminating reconnect state transition engine extracted from `RDPSession`.
+public enum ReconnectPolicy {
+    public enum Action: Equatable, Sendable {
+        case disconnected(reason: String?, wipePassword: Bool)
+        case failed(message: String, wipePassword: Bool)
+        case retry(nextAttempt: Int, reason: String)
+    }
+
+    /// All FreeRDP authentication / credential / user-cancelled error codes that MUST NOT auto-retry.
+    public static let nonRetryableAuthErrorCodes: Set<UInt32> = [
+        0x00020009, // FREERDP_ERROR_AUTHENTICATION_FAILED
+        0x0002000B, // FREERDP_ERROR_CONNECT_CANCELLED
+        0x00020014, // FREERDP_ERROR_CONNECT_LOGON_FAILURE
+        0x00020015, // FREERDP_ERROR_CONNECT_WRONG_PASSWORD
+        0x00020016, // FREERDP_ERROR_CONNECT_ACCESS_DENIED
+        0x0002001A  // FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS
+    ]
+
+    public static func nextAction(
+        errorCode: UInt32,
+        errorMessage: String?,
+        userInitiated: Bool,
+        currentAttempt: Int,
+        maxAttempts: Int
+    ) -> Action {
+        if userInitiated {
+            return .disconnected(reason: nil, wipePassword: true)
+        }
+        let reason = errorMessage ?? "遠端連線已中斷"
+        if nonRetryableAuthErrorCodes.contains(errorCode) {
+            return .failed(message: reason, wipePassword: true)
+        }
+        if errorCode == 0 && errorMessage == nil {
+            return .disconnected(reason: "遠端工作階段已登出", wipePassword: true)
+        }
+        let nextAttempt = max(0, currentAttempt) + 1
+        if nextAttempt > maxAttempts {
+            return .failed(message: "\(reason)（已達自動重連上限 \(maxAttempts) 次）", wipePassword: true)
+        }
+        return .retry(nextAttempt: nextAttempt, reason: reason)
+    }
+}
+
 /// Thread-safe holder for transient password bytes that always wipes memory with `memset_s` on clear/deinit.
 private final class SecurePasswordBox: @unchecked Sendable {
     private let lock = NSLock()
     private var bytes: [UInt8] = []
 
+    var isEmpty: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return bytes.isEmpty
+    }
+
     func set(_ password: String) {
-        lock.lock()
-        defer { lock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         KeychainService.wipe(&bytes)
         bytes = Array(password.utf8)
     }
 
     func stringValue() -> String {
-        lock.lock()
-        defer { lock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         return String(bytes: bytes, encoding: .utf8) ?? ""
     }
 
     func wipe() {
-        lock.lock()
-        defer { lock.unlock() }
+        lock.lock(); defer { lock.unlock() }
         KeychainService.wipe(&bytes)
         bytes.removeAll(keepingCapacity: false)
     }
 
-    deinit {
-        wipe()
-    }
+    deinit { wipe() }
 }
 
 /// Manages a single isolated RDP session lifecycle, Metal renderer, input forwarding,
-/// security-scoped folder bookmarks, TLS trust prompts, and auto-reconnect countdown.
+/// security-scoped folder bookmarks, TLS trust prompts, and bounded auto-reconnect countdown.
 @MainActor
 @Observable
 public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvasInputHandler {
@@ -49,13 +92,10 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     public var dynamicResolutionEnabled: Bool
     public var retinaOptimizationEnabled: Bool
     public var lowLatencyModeEnabled: Bool {
-        didSet {
-            renderer.lowLatencyMode = lowLatencyModeEnabled
-        }
+        didSet { renderer.lowLatencyMode = lowLatencyModeEnabled }
     }
     public var showHUDStats: Bool = false
 
-    // Direct weak reference to Metal canvas view so cursor updates bypass SwiftUI completely (0 re-renders!)
     @ObservationIgnored public weak var canvasView: InteractiveRDPMetalView?
 
     // Bidirectional File Drag-In & Pull-Out state
@@ -81,6 +121,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     private var certificateContinuation: ((TeleFukuCertificateDecision) -> Void)?
     private var credentialContinuation: ((Bool, String?, String?, String?) -> Void)?
     private var reconnectTask: Task<Void, Never>?
+    private var currentReconnectAttempt: Int = 0
     private var userInitiatedDisconnect: Bool = false
     private let sessionPassword = SecurePasswordBox()
 
@@ -100,9 +141,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         self.dynamicResolutionEnabled = profile.display.dynamicResolution
         self.retinaOptimizationEnabled = profile.display.retinaOptimization
         self.lowLatencyModeEnabled = profile.experience.lowLatencyMode
-        self.renderer = MetalFrameRenderer() ?? {
-            fatalError("Metal device unavailable on this Mac.")
-        }()
+        self.renderer = MetalFrameRenderer() ?? { fatalError("Metal device unavailable on this Mac.") }()
         self.renderer.lowLatencyMode = profile.experience.lowLatencyMode
         self.bridge = TeleFukuClientBridge(delegate: nil)
         super.init()
@@ -111,23 +150,26 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         self.renderer.onMetricsUpdate = { [weak self] fps, latencyMs, width, height in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.metrics.fps = fps
-                self.metrics.renderLatencyMs = latencyMs
-                self.metrics.width = width
-                self.metrics.height = height
+                // Avoid 2Hz @Observable invalidations when HUD is hidden unless dimensions changed
+                guard self.showHUDStats || self.metrics.width != width || self.metrics.height != height else { return }
+                var next = self.metrics
+                next.fps = fps
+                next.renderLatencyMs = latencyMs
+                next.width = width
+                next.height = height
+                self.metrics = next
             }
         }
     }
 
-    deinit {
-        sessionPassword.wipe()
-    }
+    deinit { sessionPassword.wipe() }
 
     // MARK: - Connection Control
 
     public func start(explicitPassword: String? = nil) {
         reconnectTask?.cancel()
         reconnectTask = nil
+        currentReconnectAttempt = 0
         userInitiatedDisconnect = false
 
         guard !profile.connection.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -136,7 +178,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         }
 
         if let explicitPassword {
-            storeTransientPassword(explicitPassword)
+            sessionPassword.set(explicitPassword)
         } else if profile.connection.promptForCredentials {
             credentialPromptUsername = profile.connection.username
             credentialPromptPassword = ""
@@ -144,19 +186,17 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             phase = .authenticating
             return
         } else if let saved = try? keychain.loadPassword(for: profile.id) {
-            storeTransientPassword(saved)
+            sessionPassword.set(saved)
         } else {
             sessionPassword.wipe()
         }
 
-        Task {
-            await connectInternal(attempt: 0)
-        }
+        Task { await connectInternal(attempt: 0) }
     }
 
     public func submitPromptedCredentials(username: String, password: String) {
         profile.connection.username = username
-        storeTransientPassword(password)
+        sessionPassword.set(password)
         credentialPromptPassword = ""
         isPromptingForCredentials = false
 
@@ -165,9 +205,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             let parsed = HostAddressParser.parseCredentials(username)
             cont(true, parsed.username, password, parsed.domain)
         } else {
-            Task {
-                await connectInternal(attempt: 0)
-            }
+            Task { await connectInternal(attempt: 0) }
         }
     }
 
@@ -185,6 +223,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         userInitiatedDisconnect = true
         reconnectTask?.cancel()
         reconnectTask = nil
+        currentReconnectAttempt = 0
         resolvePendingCertificate(.reject)
         if let cont = credentialContinuation {
             credentialContinuation = nil
@@ -197,23 +236,26 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     }
 
     public func reconnectNow() {
+        // If credentials were wiped (e.g. after auth failure / cancel) or prompt is configured, go through `start()`
+        if sessionPassword.isEmpty && (profile.connection.promptForCredentials || keychain.hasPassword(for: profile.id)) {
+            start()
+            return
+        }
         reconnectTask?.cancel()
         reconnectTask = nil
+        currentReconnectAttempt = 0
         userInitiatedDisconnect = false
-        Task {
-            await connectInternal(attempt: 0)
-        }
+        Task { await connectInternal(attempt: 0) }
     }
 
     public func resolvePendingCertificate(_ decision: CertificateTrustDecision) {
         if decision == .acceptPermanently, let cert = pendingCertificatePrompt {
             certStore.trust(cert)
         }
-        let objcDecision: TeleFukuCertificateDecision
-        switch decision {
-        case .reject: objcDecision = .reject
-        case .acceptPermanently: objcDecision = .acceptPermanently
-        case .acceptTemporarily: objcDecision = .acceptTemporarily
+        let objcDecision: TeleFukuCertificateDecision = switch decision {
+        case .reject: .reject
+        case .acceptPermanently: .acceptPermanently
+        case .acceptTemporarily: .acceptTemporarily
         }
         let cb = certificateContinuation
         certificateContinuation = nil
@@ -224,59 +266,52 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     // MARK: - Internal Connect & Reconnect
 
     private func connectInternal(attempt: Int) async {
-        // Request macOS microphone permission if microphone redirection is enabled (SPEC 3.5)
-        var micAllowed = false
-        if profile.audio.enableMicrophone {
-            micAllowed = await requestMicrophonePermissionIfNeeded()
-        }
+        currentReconnectAttempt = attempt
+        let micAllowed = profile.audio.enableMicrophone ? await requestMicrophonePermissionIfNeeded() : false
+        guard !userInitiatedDisconnect else { return }
 
         phase = .connecting
         releaseActiveBookmarks()
         activeBookmarks = BookmarkManager.startAccessingFolders(profile.resources.sharedFolders)
 
         let config = buildBridgeConfig(microphoneAllowed: micAllowed)
-        metrics.colorDepth = profile.display.colorDepth.rawValue
-        metrics.isHardwareAccelerated = profile.experience.enableHardwareDecoding
+        var next = metrics
+        next.colorDepth = profile.display.colorDepth.rawValue
+        next.isHardwareAccelerated = profile.experience.enableHardwareDecoding
+        metrics = next
         bridge.connect(with: config)
-        _ = attempt
     }
 
     private func requestMicrophonePermissionIfNeeded() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            return true
-        case .notDetermined:
-            return await AVCaptureDevice.requestAccess(for: .audio)
-        case .denied, .restricted:
-            return false
-        @unknown default:
-            return false
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        case .denied, .restricted: return false
+        @unknown default: return false
         }
     }
 
     private func buildBridgeConfig(microphoneAllowed: Bool) -> TeleFukuConnectionConfig {
         let config = TeleFukuConnectionConfig()
         config.hostname = profile.connection.hostname
-        config.port = UInt16(clamping: profile.connection.port)
+        config.port = UInt16(clamping: max(1, min(65535, profile.connection.port)))
 
         let parsedCreds = HostAddressParser.parseCredentials(profile.connection.username)
         config.domain = parsedCreds.domain
         config.username = parsedCreds.username
-        config.password = transientPasswordString()
+        config.password = sessionPassword.stringValue()
         config.enableNLA = profile.connection.enableNLA
         config.verifyCertificate = profile.connection.verifyCertificate
 
-        // Display & Retina scaling
         let mainScale = NSScreen.main?.backingScaleFactor ?? 1.0
-        let scalePercent = profile.display.retinaOptimization
-            ? UInt32(min(200, max(100, Int(round(mainScale * 100)))))
-            : 100
         config.width = UInt32(max(640, profile.display.width))
         config.height = UInt32(max(480, profile.display.height))
         config.colorDepth = UInt32(profile.display.colorDepth.rawValue)
         config.dynamicResolution = profile.display.dynamicResolution
         config.retinaOptimization = profile.display.retinaOptimization
-        config.desktopScaleFactor = scalePercent
+        config.desktopScaleFactor = profile.display.retinaOptimization
+            ? UInt32(min(200, max(100, Int(round(mainScale * 100)))))
+            : 100
 
         if profile.display.mode == .allMonitors {
             let screens = NSScreen.screens
@@ -294,15 +329,12 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             }
         }
 
-        // Audio
-        switch profile.audio.outputMode {
-        case .local: config.audioOutputMode = .local
-        case .remote: config.audioOutputMode = .remote
-        case .none: config.audioOutputMode = .none
+        config.audioOutputMode = switch profile.audio.outputMode {
+        case .local: .local
+        case .remote: .remote
+        case .none: .none
         }
         config.enableMicrophone = profile.audio.enableMicrophone && microphoneAllowed
-
-        // Resources
         config.enableClipboard = profile.resources.enableClipboard
         config.sharedFolders = activeBookmarks.map { folder in
             let item = TeleFukuSharedFolderConfig()
@@ -312,20 +344,19 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             return item
         }
 
-        // Experience & Performance
-        switch profile.experience.preset {
-        case .auto: config.connectionPreset = .auto
-        case .lan: config.connectionPreset = .LAN
-        case .broadband: config.connectionPreset = .broadband
-        case .wan: config.connectionPreset = .WAN
-        case .lowBandwidth: config.connectionPreset = .lowBandwidth
+        config.connectionPreset = switch profile.experience.preset {
+        case .auto: .auto
+        case .lan: .LAN
+        case .broadband: .broadband
+        case .wan: .WAN
+        case .lowBandwidth: .lowBandwidth
         }
         config.autoDetect = profile.experience.autoDetect
         config.enableHardwareDecoding = profile.experience.enableHardwareDecoding
-        switch profile.experience.graphicsCodecMode {
-        case .avc420: config.graphicsCodecMode = .AVC420
-        case .avc444: config.graphicsCodecMode = .AVC444
-        case .progressive: config.graphicsCodecMode = .progressive
+        config.graphicsCodecMode = switch profile.experience.graphicsCodecMode {
+        case .avc420: .AVC420
+        case .avc444: .AVC444
+        case .progressive: .progressive
         }
         config.preferAVC444 = (profile.experience.graphicsCodecMode == .avc444)
         config.showWallpaper = profile.experience.showWallpaper
@@ -333,17 +364,10 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         config.fullWindowDrag = profile.experience.fullWindowDrag
         config.menuAnimations = profile.experience.menuAnimations
         config.persistentBitmapCache = profile.experience.persistentBitmapCache
-
         return config
     }
 
     private func scheduleReconnect(afterError reason: String, nextAttempt: Int) {
-        guard nextAttempt <= Self.maxReconnectAttempts else {
-            sessionPassword.wipe()
-            phase = .failed(message: "\(reason)（已達自動重連上限 \(Self.maxReconnectAttempts) 次）")
-            return
-        }
-
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             guard let self else { return }
@@ -365,8 +389,7 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     // MARK: - Special Shortcuts & RDPCanvasInputHandler
 
     public func sendSpecialAction(_ action: SpecialShortcutAction) {
-        let events = KeyboardMapper.scancodes(for: action)
-        sendKeyEvents(events)
+        sendKeyEvents(KeyboardMapper.scancodes(for: action))
     }
 
     public func resetStuckModifiers() {
@@ -381,14 +404,10 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         }
     }
 
-    public func sendMouseMove(x: UInt16, y: UInt16) {
-        bridge.sendMouseMoveX(x, y: y)
-    }
-
+    public func sendMouseMove(x: UInt16, y: UInt16) { bridge.sendMouseMoveX(x, y: y) }
     public func sendMouseButton(_ button: RDPMouseButton, isDown: Bool, x: UInt16, y: UInt16) {
         bridge.sendMouseButtonFlags(button.rawValue, isDown: isDown, x: x, y: y)
     }
-
     public func sendMouseWheel(deltaX: Int16, deltaY: Int16, x: UInt16, y: UInt16) {
         bridge.sendMouseWheelDeltaX(deltaX, deltaY: deltaY, x: x, y: y)
     }
@@ -396,8 +415,8 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
     public func requestDynamicResize(width: Int, height: Int, scaleFactor: Int) {
         guard phase == .connected else { return }
         bridge.requestDynamicResizeWidth(
-            UInt32(max(640, width)),
-            height: UInt32(max(480, height)),
+            UInt32(max(640, min(8192, width))),
+            height: UInt32(max(480, min(8192, height))),
             scaleFactor: UInt32(min(200, max(100, scaleFactor)))
         )
     }
@@ -415,23 +434,14 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             showTransientFileToast("請先在連線設定檔中開啟「雙向剪貼簿同步」以使用拖曳傳檔。")
             return
         }
-
         guard bridge.stageOutgoingFileURLs(urls) else {
             showTransientFileToast("無法讀取拖曳的檔案。")
             return
         }
-
-        // Focus the drop location on the remote Windows desktop/Explorer, then send Ctrl+V automatically!
         sendMouseMove(x: x, y: y)
         sendMouseButton(.left, isDown: true, x: x, y: y)
         sendMouseButton(.left, isDown: false, x: x, y: y)
-
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard let self, self.phase == .connected else { return }
-            self.sendRemotePasteShortcut()
-            self.showTransientFileToast("已送出 \(urls.count) 個項目至遠端（若未自動貼上可按 ⌘V / Ctrl+V）")
-        }
+        triggerDelayedRemotePaste(toast: "已送出 \(urls.count) 個項目至遠端（若未自動貼上可按 ⌘V / Ctrl+V）")
     }
 
     public func pickAndSendFilesToRemote() {
@@ -443,15 +453,21 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
 
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        let urls = panel.urls
-        guard bridge.stageOutgoingFileURLs(urls) else { return }
+        guard panel.runModal() == .OK, !panel.urls.isEmpty, bridge.stageOutgoingFileURLs(panel.urls) else { return }
+        triggerDelayedRemotePaste(toast: "已將 \(panel.urls.count) 個項目放入遠端剪貼簿並觸發貼上")
+    }
 
+    private func triggerDelayedRemotePaste(toast: String) {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 180_000_000)
             guard let self, self.phase == .connected else { return }
-            self.sendRemotePasteShortcut()
-            self.showTransientFileToast("已將 \(urls.count) 個項目放入遠端剪貼簿並觸發貼上")
+            self.sendKeyEvents([
+                RDPKeyEvent(scancode: KeyboardMapper.leftCtrl.code, isKeyDown: true),
+                RDPKeyEvent(scancode: 0x2F, isKeyDown: true),
+                RDPKeyEvent(scancode: 0x2F, isKeyDown: false),
+                RDPKeyEvent(scancode: KeyboardMapper.leftCtrl.code, isKeyDown: false)
+            ])
+            self.showTransientFileToast(toast)
         }
     }
 
@@ -463,7 +479,6 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
 
         guard panel.runModal() == .OK, let destDir = panel.url else { return }
         let fm = FileManager.default
@@ -474,17 +489,12 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
             while fm.fileExists(atPath: target.path) {
                 let stem = src.deletingPathExtension().lastPathComponent
                 let ext = src.pathExtension
-                let newName = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
-                target = destDir.appendingPathComponent(newName)
+                target = destDir.appendingPathComponent(ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)")
                 suffix += 1
             }
-            if (try? fm.copyItem(at: src, to: target)) != nil {
-                savedCount += 1
-            }
+            if (try? fm.copyItem(at: src, to: target)) != nil { savedCount += 1 }
         }
-        if savedCount > 0 {
-            showTransientFileToast("已儲存 \(savedCount) 個項目至 \(destDir.lastPathComponent)")
-        }
+        if savedCount > 0 { showTransientFileToast("已儲存 \(savedCount) 個項目至 \(destDir.lastPathComponent)") }
     }
 
     public func revealReceivedFilesInFinder() {
@@ -492,56 +502,40 @@ public final class RDPSession: NSObject, Identifiable, @preconcurrency RDPCanvas
         NSWorkspace.shared.activateFileViewerSelecting(receivedFileURLs)
     }
 
-    public func dismissReceivedFileTray() {
-        showReceivedFileTray = false
-    }
-
-    private func sendRemotePasteShortcut() {
-        // Windows Left Ctrl (0x1D) + V (0x2F)
-        sendKeyEvents([
-            RDPKeyEvent(scancode: KeyboardMapper.leftCtrl.code, isExtended: false, isKeyDown: true),
-            RDPKeyEvent(scancode: 0x2F, isExtended: false, isKeyDown: true),
-            RDPKeyEvent(scancode: 0x2F, isExtended: false, isKeyDown: false),
-            RDPKeyEvent(scancode: KeyboardMapper.leftCtrl.code, isExtended: false, isKeyDown: false)
-        ])
-    }
+    public func dismissReceivedFileTray() { showReceivedFileTray = false }
 
     private func showTransientFileToast(_ message: String) {
         fileTransferToastMessage = message
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if self?.fileTransferToastMessage == message {
-                self?.fileTransferToastMessage = nil
-            }
+            if self?.fileTransferToastMessage == message { self?.fileTransferToastMessage = nil }
         }
     }
-
-    // MARK: - Helpers
 
     private func releaseActiveBookmarks() {
         BookmarkManager.stopAccessing(activeBookmarks)
         activeBookmarks.removeAll()
     }
-
-    private func storeTransientPassword(_ pwd: String) {
-        sessionPassword.set(pwd)
-    }
-
-    private func transientPasswordString() -> String {
-        sessionPassword.stringValue()
-    }
 }
 
 // MARK: - TeleFukuClientBridgeDelegate
+
+private final class UncheckedBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
+}
 
 extension RDPSession: TeleFukuClientBridgeDelegate {
     nonisolated public func rdpBridgeDidConnect(_ bridge: Any, width: Int32, height: Int32, colorDepth: Int32) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.metrics.width = Int(width)
-            self.metrics.height = Int(height)
-            self.metrics.colorDepth = Int(colorDepth)
-            self.metrics.connectedAt = Date()
+            self.currentReconnectAttempt = 0
+            var next = self.metrics
+            next.width = Int(width)
+            next.height = Int(height)
+            next.colorDepth = Int(colorDepth)
+            next.connectedAt = Date()
+            self.metrics = next
             self.phase = .connected
         }
     }
@@ -551,36 +545,25 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
             guard let self else { return }
             self.releaseActiveBookmarks()
 
-            if self.userInitiatedDisconnect {
-                self.sessionPassword.wipe()
-                self.phase = .disconnected(reason: nil)
-                return
+            let action = ReconnectPolicy.nextAction(
+                errorCode: errorCode,
+                errorMessage: errorMessage,
+                userInitiated: self.userInitiatedDisconnect,
+                currentAttempt: self.currentReconnectAttempt,
+                maxAttempts: Self.maxReconnectAttempts
+            )
+            switch action {
+            case let .disconnected(reason, wipePassword):
+                if wipePassword { self.sessionPassword.wipe() }
+                self.currentReconnectAttempt = 0
+                self.phase = .disconnected(reason: reason)
+            case let .failed(message, wipePassword):
+                if wipePassword { self.sessionPassword.wipe() }
+                self.currentReconnectAttempt = 0
+                self.phase = .failed(message: message)
+            case let .retry(nextAttempt, reason):
+                self.scheduleReconnect(afterError: reason, nextAttempt: nextAttempt)
             }
-
-            let reason = errorMessage ?? "遠端連線已中斷"
-
-            // Do not auto-retry authentication failures or explicit certificate rejection
-            let isAuthFailure = (errorCode == 0x00020009 || errorCode == 0x00020014 || errorCode == 0x0002000B)
-            if isAuthFailure {
-                self.sessionPassword.wipe()
-                self.phase = .failed(message: reason)
-                return
-            }
-
-            // Compute next retry attempt
-            let nextAttempt: Int
-            if case let .reconnecting(attempt, _, _, _) = self.phase {
-                nextAttempt = attempt + 1
-            } else if errorCode != 0 || errorMessage != nil {
-                nextAttempt = 1
-            } else {
-                // Clean remote logoff
-                self.sessionPassword.wipe()
-                self.phase = .disconnected(reason: "遠端工作階段已登出")
-                return
-            }
-
-            self.scheduleReconnect(afterError: reason, nextAttempt: nextAttempt)
         }
     }
 
@@ -592,7 +575,6 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
         dirtyRect: CGRect,
         commit: Bool
     ) {
-        // Called directly on FreeRDP worker thread for minimal latency & zero main-thread blocking
         renderer.updateFramebuffer(
             baseAddress: baseAddress,
             width: Int(width),
@@ -603,66 +585,44 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
         )
     }
 
-    nonisolated public func rdpBridgeCommitFramebuffer() {
-        renderer.commitFrame()
-    }
+    nonisolated public func rdpBridgeCommitFramebuffer() { renderer.commitFrame() }
 
     nonisolated public func rdpBridgeDidUpdatePipelineName(_ pipelineName: String) {
-        Task { @MainActor [weak self] in
-            self?.metrics.pipelineName = pipelineName
-        }
+        Task { @MainActor [weak self] in self?.metrics.pipelineName = pipelineName }
     }
 
     nonisolated public func rdpBridgeDidResizeDesktop(toWidth width: Int32, height: Int32) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.metrics.width = Int(width)
-            self.metrics.height = Int(height)
+            var next = self.metrics
+            next.width = Int(width)
+            next.height = Int(height)
+            self.metrics = next
         }
     }
 
     nonisolated public func rdpBridgeDidUpdate(_ cursor: NSCursor?, hidden: Bool) {
-        final class CursorBox: @unchecked Sendable {
-            let cursor: NSCursor?
-            init(_ cursor: NSCursor?) { self.cursor = cursor }
-        }
-        let box = CursorBox(cursor)
-        Task { @MainActor [weak self] in
-            self?.canvasView?.applyRemoteCursor(box.cursor, hidden: hidden)
-        }
+        let box = UncheckedBox(cursor)
+        Task { @MainActor [weak self] in self?.canvasView?.applyRemoteCursor(box.value, hidden: hidden) }
     }
 
     nonisolated public func rdpBridgeVerifyCertificate(
         _ prompt: TeleFukuCertificatePrompt,
         completion: @escaping (TeleFukuCertificateDecision) -> Void
     ) {
-        final class CompletionBox: @unchecked Sendable {
-            let call: (TeleFukuCertificateDecision) -> Void
-            init(_ call: @escaping (TeleFukuCertificateDecision) -> Void) { self.call = call }
-        }
-        let completionBox = CompletionBox(completion)
-
+        let box = UncheckedBox(completion)
         let info = CertificateInfo(
-            host: prompt.host,
-            port: prompt.port,
-            commonName: prompt.commonName,
-            subject: prompt.subject,
-            issuer: prompt.issuer,
-            fingerprint: prompt.fingerprint,
-            oldFingerprint: prompt.oldFingerprint,
-            isChanged: prompt.isChanged
+            host: prompt.host, port: prompt.port, commonName: prompt.commonName,
+            subject: prompt.subject, issuer: prompt.issuer,
+            fingerprint: prompt.fingerprint, oldFingerprint: prompt.oldFingerprint, isChanged: prompt.isChanged
         )
-
         Task { @MainActor [weak self] in
-            guard let self else {
-                completionBox.call(.reject)
-                return
-            }
+            guard let self else { box.value(.reject); return }
             if !info.isChanged && self.certStore.isTrusted(hostKey: info.hostKey, fingerprint: info.fingerprint) {
-                completionBox.call(.acceptTemporarily)
+                box.value(.acceptTemporarily)
                 return
             }
-            self.certificateContinuation = completionBox.call
+            self.certificateContinuation = box.value
             self.pendingCertificatePrompt = info
         }
     }
@@ -672,20 +632,12 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
         initialUsername username: String?,
         completion: @escaping (Bool, String?, String?, String?) -> Void
     ) {
-        final class AuthBox: @unchecked Sendable {
-            let call: (Bool, String?, String?, String?) -> Void
-            init(_ call: @escaping (Bool, String?, String?, String?) -> Void) { self.call = call }
-        }
-        let box = AuthBox(completion)
-
+        let box = UncheckedBox(completion)
         Task { @MainActor [weak self] in
-            guard let self else {
-                box.call(false, nil, nil, nil)
-                return
-            }
+            guard let self else { box.value(false, nil, nil, nil); return }
             self.credentialPromptUsername = (username?.isEmpty == false) ? username! : self.profile.connection.username
             self.credentialPromptPassword = ""
-            self.credentialContinuation = box.call
+            self.credentialContinuation = box.value
             self.isPromptingForCredentials = true
             self.phase = .authenticating
         }
@@ -694,12 +646,9 @@ extension RDPSession: TeleFukuClientBridgeDelegate {
     nonisolated public func rdpBridgeDidUpdateFileTransfer(_ state: TeleFukuFileTransferState) {
         let snapshot = FileTransferSnapshot(
             direction: state.direction == .upload ? .upload : .download,
-            isActive: state.isActive,
-            currentFileName: state.currentFileName,
-            completedFiles: state.completedFiles,
-            totalFiles: state.totalFiles,
-            transferredBytes: state.transferredBytes,
-            totalBytes: state.totalBytes,
+            isActive: state.isActive, currentFileName: state.currentFileName,
+            completedFiles: state.completedFiles, totalFiles: state.totalFiles,
+            transferredBytes: state.transferredBytes, totalBytes: state.totalBytes,
             errorMessage: state.errorMessage
         )
         Task { @MainActor [weak self] in

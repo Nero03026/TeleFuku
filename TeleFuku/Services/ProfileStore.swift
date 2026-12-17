@@ -25,24 +25,33 @@ public final class ProfileStore {
         load()
     }
 
+    /// Single-pass O(N) group frequency map (replaces repeated O(G×N) filtering in Sidebar).
+    public func groupSummary() -> (groups: [String], counts: [String: Int]) {
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(8)
+        for profile in profiles {
+            let g = profile.normalizedGroup
+            if !g.isEmpty { counts[g, default: 0] += 1 }
+        }
+        return (counts.keys.sorted(), counts)
+    }
+
     public var allGroups: [String] {
-        let set = Set(profiles.map { $0.group.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        return set.sorted()
+        groupSummary().groups
     }
 
     public func filteredProfiles(group: String?, searchText: String) -> [ConnectionProfile] {
+        let targetGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines)
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return profiles.filter { profile in
-            if let group, !group.isEmpty, profile.group != group {
+            if let targetGroup, !targetGroup.isEmpty, profile.normalizedGroup != targetGroup {
                 return false
             }
-            if query.isEmpty {
-                return true
-            }
+            if query.isEmpty { return true }
             return profile.name.lowercased().contains(query)
                 || profile.connection.hostname.lowercased().contains(query)
                 || profile.connection.username.lowercased().contains(query)
-                || profile.group.lowercased().contains(query)
+                || profile.normalizedGroup.lowercased().contains(query)
         }
     }
 
@@ -53,8 +62,7 @@ public final class ProfileStore {
         }
         do {
             let data = try Data(contentsOf: storageURL)
-            let decoder = JSONDecoder()
-            profiles = try decoder.decode([ConnectionProfile].self, from: data)
+            profiles = try JSONDecoder().decode([ConnectionProfile].self, from: data)
         } catch {
             lastError = "讀取連線設定檔失敗：\(error.localizedDescription)"
             profiles = []
@@ -63,26 +71,25 @@ public final class ProfileStore {
 
     public func save() {
         do {
-            let dir = storageURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(profiles)
-            try data.write(to: storageURL, options: .atomic)
+            try encoder.encode(profiles).write(to: storageURL, options: .atomic)
         } catch {
             lastError = "儲存連線設定檔失敗：\(error.localizedDescription)"
         }
     }
 
     public func upsert(_ profile: ConnectionProfile, password: String? = nil) {
-        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
-            profiles[index] = profile
+        let clean = profile.normalized()
+        if let index = profiles.firstIndex(where: { $0.id == clean.id }) {
+            profiles[index] = clean
         } else {
-            profiles.append(profile)
+            profiles.append(clean)
         }
         if let password {
             do {
-                try keychain.savePassword(password, for: profile.id)
+                try keychain.savePassword(password, for: clean.id)
             } catch {
                 lastError = error.localizedDescription
             }
@@ -93,7 +100,6 @@ public final class ProfileStore {
     public func duplicate(_ profile: ConnectionProfile) -> ConnectionProfile {
         let copy = profile.duplicated()
         profiles.append(copy)
-        // Intentionally also copy stored password inside Keychain (still encrypted in Keychain, never plaintext)
         if let existingPassword = try? keychain.loadPassword(for: profile.id), !existingPassword.isEmpty {
             try? keychain.savePassword(existingPassword, for: copy.id)
         }
@@ -114,7 +120,7 @@ public final class ProfileStore {
     public func importProfiles(from url: URL) throws -> [ConnectionProfile] {
         let imported = try RDPFileCodec.importProfiles(from: url)
         for item in imported {
-            var uniqueItem = item
+            var uniqueItem = item.normalized()
             if profiles.contains(where: { $0.id == uniqueItem.id }) {
                 uniqueItem.id = UUID()
             }

@@ -162,8 +162,7 @@ static void secure_wipe_freerdp_secrets(rdpSettings *settings) {
     std::atomic<BOOL> _hasDiscreteInput;
     dispatch_queue_t _sessionQueue;
     std::atomic<BOOL> _hasPendingMouseMove;
-    std::atomic<uint16_t> _pendingMouseX;
-    std::atomic<uint16_t> _pendingMouseY;
+    std::atomic<uint32_t> _pendingMouseXY; // Tear-free packed (x << 16) | y
     std::atomic<uint64_t> _lastMouseMoveSentNs;
     std::atomic<BOOL> _isMouseButtonDragging;
     std::atomic<BOOL> _hasPendingWheel;
@@ -431,16 +430,6 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
 
 + (void)initialize {
     if (self == [TeleFukuClientBridge class]) {
-        // Point OpenSSL to bundled ossl-modules/legacy.dylib inside App Sandbox so NTLMv2 (MD4)
-        // and legacy RDP (RC4) providers load without needing external /opt/homebrew access.
-        NSString *frameworksPath = [NSBundle mainBundle].privateFrameworksPath;
-        if (frameworksPath.length > 0) {
-            NSString *osslModules = [frameworksPath stringByAppendingPathComponent:@"ossl-modules"];
-            NSString *legacyDylib = [osslModules stringByAppendingPathComponent:@"legacy.dylib"];
-            if ([[NSFileManager defaultManager] fileExistsAtPath:legacyDylib]) {
-                setenv("OPENSSL_MODULES", osslModules.UTF8String, 1);
-            }
-        }
         winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
     }
 }
@@ -462,8 +451,7 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
         _sessionQueue = dispatch_queue_create("com.telefuku.freerdp.session", sessionAttr);
         _hasDiscreteInput = NO;
         _hasPendingMouseMove = NO;
-        _pendingMouseX = 0;
-        _pendingMouseY = 0;
+        _pendingMouseXY = 0;
         _lastMouseMoveSentNs = 0;
         _isMouseButtonDragging = NO;
         _hasPendingWheel = NO;
@@ -903,44 +891,17 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_GfxSendQoeAck, TRUE);
-        TeleFukuGraphicsCodecMode codecMode = config.graphicsCodecMode;
-        // Preserve compatibility if a caller only toggled legacy preferAVC444=YES
-        if (config.preferAVC444 && codecMode == TeleFukuGraphicsCodecModeAVC420) {
-            codecMode = TeleFukuGraphicsCodecModeAVC444;
-        }
-        switch (codecMode) {
-            case TeleFukuGraphicsCodecModeAVC420:
-                // Single-stream H.264 4:2:0: ~40-50% lower bandwidth than AVC444 while avoiding 64x64 progressive tiles.
-                // Ideal for TCP VPN tunnels where bursts trigger outer TCP bufferbloat / retransmission.
-                freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxPlanar, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_RemoteFxImageCodec, FALSE);
-                break;
-            case TeleFukuGraphicsCodecModeAVC444:
-                // Dual-stream AVC444/v2: sharpest chroma text for LAN / high-bandwidth links.
-                freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, TRUE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, TRUE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxPlanar, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_RemoteFxImageCodec, FALSE);
-                break;
-            case TeleFukuGraphicsCodecModeProgressive:
-                // RFX Progressive + RemoteFX tile fallback for older servers or pure-CPU VMs.
-                freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, TRUE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, TRUE);
-                freerdp_settings_set_bool(settings, FreeRDP_GfxPlanar, TRUE);
-                freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE);
-                freerdp_settings_set_bool(settings, FreeRDP_RemoteFxImageCodec, TRUE);
-                break;
-        }
+        TeleFukuGraphicsCodecMode codecMode = (config.preferAVC444 && config.graphicsCodecMode == TeleFukuGraphicsCodecModeAVC420)
+            ? TeleFukuGraphicsCodecModeAVC444 : config.graphicsCodecMode;
+        BOOL useAVC444 = (codecMode == TeleFukuGraphicsCodecModeAVC444);
+        BOOL useProg = (codecMode == TeleFukuGraphicsCodecModeProgressive);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, useAVC444);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, useAVC444);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, useProg);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxProgressiveV2, useProg);
+        freerdp_settings_set_bool(settings, FreeRDP_GfxPlanar, useProg);
+        freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, useProg);
+        freerdp_settings_set_bool(settings, FreeRDP_RemoteFxImageCodec, useProg);
         freerdp_settings_set_bool(settings, FreeRDP_NSCodec, TRUE);
     } else if (config.colorDepth == 32) {
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
@@ -1350,9 +1311,8 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
         uint64_t last = _lastMouseMoveSentNs.load(std::memory_order_relaxed);
         if (!batch.empty() || last == 0 || (now - last) >= minInterval) {
             if (_hasPendingMouseMove.exchange(NO)) {
-                uint16_t x = _pendingMouseX.load(std::memory_order_relaxed);
-                uint16_t y = _pendingMouseY.load(std::memory_order_relaxed);
-                freerdp_input_send_mouse_event(instance->context->input, PTR_FLAGS_MOVE, x, y);
+                uint32_t xy = _pendingMouseXY.load(std::memory_order_acquire);
+                freerdp_input_send_mouse_event(instance->context->input, PTR_FLAGS_MOVE, (uint16_t)(xy >> 16), (uint16_t)(xy & 0xFFFF));
                 _lastMouseMoveSentNs.store(now, std::memory_order_relaxed);
             }
         }
@@ -1381,28 +1341,16 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
             os_unfair_lock_unlock(&_pendingInputLock);
 
             if (hadWheel) {
-                while (accY != 0) {
-                    int16_t step = (int16_t)MAX(-255, MIN(255, accY));
-                    accY -= step;
-                    UINT16 flags = PTR_FLAGS_WHEEL;
-                    if (step < 0) {
-                        flags |= PTR_FLAGS_WHEEL_NEGATIVE | ((UINT16)(step & WheelRotationMask));
-                    } else {
-                        flags |= ((UINT16)(step & WheelRotationMask));
+                auto sendWheelAxis = [&](UINT16 axisFlag, int32_t acc) {
+                    while (acc != 0) {
+                        int16_t step = (int16_t)MAX(-255, MIN(255, acc));
+                        acc -= step;
+                        UINT16 flags = axisFlag | (step < 0 ? PTR_FLAGS_WHEEL_NEGATIVE : 0) | ((UINT16)(step & WheelRotationMask));
+                        freerdp_input_send_mouse_event(instance->context->input, flags, wx, wy);
                     }
-                    freerdp_input_send_mouse_event(instance->context->input, flags, wx, wy);
-                }
-                while (accX != 0) {
-                    int16_t step = (int16_t)MAX(-255, MIN(255, accX));
-                    accX -= step;
-                    UINT16 flags = PTR_FLAGS_HWHEEL;
-                    if (step < 0) {
-                        flags |= PTR_FLAGS_WHEEL_NEGATIVE | ((UINT16)(step & WheelRotationMask));
-                    } else {
-                        flags |= ((UINT16)(step & WheelRotationMask));
-                    }
-                    freerdp_input_send_mouse_event(instance->context->input, flags, wx, wy);
-                }
+                };
+                sendWheelAxis(PTR_FLAGS_WHEEL, accY);
+                sendWheelAxis(PTR_FLAGS_HWHEEL, accX);
                 _lastWheelSentNs.store(now, std::memory_order_relaxed);
             }
         }
@@ -1433,8 +1381,9 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
                     layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
                     layout.Left = 0;
                     layout.Top = 0;
-                    layout.Width = ev.u1 - (ev.u1 % 2);
-                    layout.Height = ev.u2;
+                    uint32_t clampedW = MIN(8192u, MAX(200u, ev.u1));
+                    layout.Width = clampedW - (clampedW % 2);
+                    layout.Height = MIN(8192u, MAX(200u, ev.u2));
                     layout.PhysicalWidth = layout.Width;
                     layout.PhysicalHeight = layout.Height;
                     layout.Orientation = ORIENTATION_LANDSCAPE;
@@ -1470,8 +1419,7 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
 
 - (void)sendMouseMoveX:(uint16_t)x y:(uint16_t)y {
     if (!_connected.load()) return;
-    _pendingMouseX.store(x, std::memory_order_relaxed);
-    _pendingMouseY.store(y, std::memory_order_relaxed);
+    _pendingMouseXY.store(((uint32_t)x << 16) | (uint32_t)y, std::memory_order_release);
     _hasPendingMouseMove.store(YES, std::memory_order_release);
 
     uint64_t minInterval = [self currentMouseMoveIntervalNs];

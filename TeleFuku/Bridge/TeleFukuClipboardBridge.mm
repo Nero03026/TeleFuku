@@ -13,13 +13,17 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <time.h>
 #include <vector>
 
-static constexpr uint32_t kFileDownloadChunkSize = 256 * 1024; // 256 KB streaming chunks
+static constexpr uint32_t kFileDownloadChunkSize = 256 * 1024;
+static constexpr uint64_t kProgressEmitMinIntervalNs = 50ULL * 1000000ULL; // <=20 Hz UI updates
+
+static inline uint64_t clip_now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 struct OutgoingFileEntry {
     std::string localPath;
-    std::string relativeWinPath; // Backslash-separated relative path for FILEDESCRIPTORW
+    std::string relativeWinPath;
     uint64_t fileSize;
     BOOL isDirectory;
 };
@@ -38,7 +42,6 @@ struct IncomingFileEntry {
     wClipboard *_systemClipboard;
     dispatch_source_t _pollTimer;
     NSInteger _lastChangeCount;
-    BOOL _suppressNextLocalChange;
 
     uint32_t _requestedFormatId;
     uint32_t _remoteHtmlFormatId;
@@ -48,12 +51,16 @@ struct IncomingFileEntry {
     uint32_t _localFileGroupFormatId;
     BOOL _serverSupportsFileClip;
 
-    // Outgoing (macOS -> Windows) file clipboard state
+    // Outgoing (macOS -> Windows) streaming state with cached FILE* + scratch buffer (zero fopen/alloc churn per chunk)
     std::vector<OutgoingFileEntry> _outgoingFiles;
+    std::vector<bool> _outgoingFileCompleted;
     uint64_t _outgoingTotalBytes;
     uint64_t _outgoingSentBytes;
     NSInteger _outgoingCompletedFiles;
-    uint32_t _lastUploadedIndex;
+    uint32_t _activeUploadIndex;
+    FILE *_activeUploadFP;
+    std::vector<uint8_t> _uploadScratchBuf;
+    uint64_t _lastProgressEmitNs;
 
     // Incoming (Windows -> macOS) streaming download state
     std::vector<IncomingFileEntry> _incomingFiles;
@@ -85,51 +92,24 @@ struct IncomingFileEntry {
 
 // MARK: - FreeRDP C Callbacks
 
-static UINT telefuku_cliprdr_monitor_ready(CliprdrClientContext *context, const CLIPRDR_MONITOR_READY *monitorReady) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleMonitorReady:monitorReady] : CHANNEL_RC_OK;
-}
+#define CLIP_CB(fn, argType, sel) \
+    static UINT fn(CliprdrClientContext *ctx, const argType *arg) { \
+        TeleFukuClipboardBridge *b = (__bridge TeleFukuClipboardBridge *)ctx->custom; \
+        return b ? [b sel arg] : CHANNEL_RC_OK; \
+    }
 
-static UINT telefuku_cliprdr_server_capabilities(CliprdrClientContext *context, const CLIPRDR_CAPABILITIES *capabilities) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerCapabilities:capabilities] : CHANNEL_RC_OK;
-}
-
-static UINT telefuku_cliprdr_server_format_list(CliprdrClientContext *context, const CLIPRDR_FORMAT_LIST *formatList) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerFormatList:formatList] : CHANNEL_RC_OK;
-}
-
-static UINT telefuku_cliprdr_server_format_list_response(CliprdrClientContext *context, const CLIPRDR_FORMAT_LIST_RESPONSE *response) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerFormatListResponse:response] : CHANNEL_RC_OK;
-}
-
-static UINT telefuku_cliprdr_server_format_data_request(CliprdrClientContext *context, const CLIPRDR_FORMAT_DATA_REQUEST *request) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerFormatDataRequest:request] : CHANNEL_RC_OK;
-}
-
-static UINT telefuku_cliprdr_server_format_data_response(CliprdrClientContext *context, const CLIPRDR_FORMAT_DATA_RESPONSE *response) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerFormatDataResponse:response] : CHANNEL_RC_OK;
-}
-
-static UINT telefuku_cliprdr_server_file_contents_request(CliprdrClientContext *context, const CLIPRDR_FILE_CONTENTS_REQUEST *request) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerFileContentsRequest:request] : CHANNEL_RC_OK;
-}
-
-static UINT telefuku_cliprdr_server_file_contents_response(CliprdrClientContext *context, const CLIPRDR_FILE_CONTENTS_RESPONSE *response) {
-    TeleFukuClipboardBridge *bridge = (__bridge TeleFukuClipboardBridge *)context->custom;
-    return bridge ? [bridge handleServerFileContentsResponse:response] : CHANNEL_RC_OK;
-}
+CLIP_CB(telefuku_cliprdr_monitor_ready, CLIPRDR_MONITOR_READY, handleMonitorReady:)
+CLIP_CB(telefuku_cliprdr_server_capabilities, CLIPRDR_CAPABILITIES, handleServerCapabilities:)
+CLIP_CB(telefuku_cliprdr_server_format_list, CLIPRDR_FORMAT_LIST, handleServerFormatList:)
+CLIP_CB(telefuku_cliprdr_server_format_list_response, CLIPRDR_FORMAT_LIST_RESPONSE, handleServerFormatListResponse:)
+CLIP_CB(telefuku_cliprdr_server_format_data_request, CLIPRDR_FORMAT_DATA_REQUEST, handleServerFormatDataRequest:)
+CLIP_CB(telefuku_cliprdr_server_format_data_response, CLIPRDR_FORMAT_DATA_RESPONSE, handleServerFormatDataResponse:)
+CLIP_CB(telefuku_cliprdr_server_file_contents_request, CLIPRDR_FILE_CONTENTS_REQUEST, handleServerFileContentsRequest:)
+CLIP_CB(telefuku_cliprdr_server_file_contents_response, CLIPRDR_FILE_CONTENTS_RESPONSE, handleServerFileContentsResponse:)
 
 static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
     size_t len = 0;
-    while (len < maxChars && wstr[len] != 0) {
-        len++;
-    }
+    while (len < maxChars && wstr[len] != 0) len++;
     if (len == 0) return @"";
     return [[NSString alloc] initWithBytes:wstr length:len * sizeof(WCHAR) encoding:NSUTF16LittleEndianStringEncoding] ?: @"";
 }
@@ -142,18 +122,9 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         _systemClipboard = ClipboardCreate();
         _localFileGroupFormatId = ClipboardRegisterFormat(_systemClipboard, "FileGroupDescriptorW");
         _lastChangeCount = [NSPasteboard generalPasteboard].changeCount;
-        _suppressNextLocalChange = NO;
-        _requestedFormatId = 0;
-        _remoteHtmlFormatId = 0;
-        _remoteRtfFormatId = 0;
-        _remotePngFormatId = 0;
-        _remoteFileGroupFormatId = 0;
         _serverSupportsFileClip = YES;
-        _currentDownloadFP = NULL;
         _nextStreamId = 1;
-        _activeStreamId = 0;
-        _isDownloading = NO;
-        _lastUploadedIndex = UINT32_MAX;
+        _activeUploadIndex = UINT32_MAX;
     }
     return self;
 }
@@ -166,28 +137,57 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
     }
 }
 
++ (NSString *)normalizeToMacLF:(NSString *)text {
+    if (text.length == 0) return @"";
+    NSString *s = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    return [s stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+}
+
++ (NSString *)normalizeToWindowsCRLF:(NSString *)text {
+    if (text.length == 0) return @"";
+    return [[self normalizeToMacLF:text] stringByReplacingOccurrencesOfString:@"\n" withString:@"\r\n"];
+}
+
 + (nullable NSString *)sanitizedRelativePathFromWindowsPath:(NSString *)windowsPath {
     if (windowsPath.length == 0) return nil;
-    // Reject embedded NUL bytes to prevent C-string truncation path traversal (e.g. "sub/..\0foo")
-    if ([windowsPath rangeOfString:@"\0" options:NSLiteralSearch].location != NSNotFound) {
-        return nil;
+    // Reject embedded NUL or ASCII control characters (< 0x20) to prevent C-string truncation & control injection
+    NSUInteger len = windowsPath.length;
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar ch = [windowsPath characterAtIndex:i];
+        if (ch < 0x20 || ch == 0x7F) return nil;
     }
+
     NSString *normalized = [windowsPath stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
-    // Strip drive prefixes like "C:" or leading slashes
+    // Strip Windows extended-length/device prefixes ("//?/" or "//./")
+    if ([normalized hasPrefix:@"//?/"] || [normalized hasPrefix:@"//./"]) {
+        normalized = [normalized substringFromIndex:4];
+    }
+    // Strip drive prefix like "C:"
     if (normalized.length >= 2 && [normalized characterAtIndex:1] == ':') {
+        unichar drive = [normalized characterAtIndex:0];
+        BOOL isAsciiLetter = (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z');
+        if (!isAsciiLetter) return nil;
         normalized = [normalized substringFromIndex:2];
     }
+
     NSArray<NSString *> *parts = [normalized componentsSeparatedByString:@"/"];
-    NSMutableArray<NSString *> *safeParts = [NSMutableArray array];
+    NSMutableArray<NSString *> *safeParts = [NSMutableArray arrayWithCapacity:parts.count];
     for (NSString *part in parts) {
         if (part.length == 0 || [part isEqualToString:@"."]) continue;
-        if ([part isEqualToString:@".."]) {
-            return nil; // Reject path traversal outright
-        }
+        if ([part isEqualToString:@".."]) return nil;
+        // Reject colons inside segments (NTFS ADS streams & macOS Finder colon-to-slash aliasing)
+        if ([part rangeOfString:@":" options:NSLiteralSearch].location != NSNotFound) return nil;
         [safeParts addObject:part];
     }
-    if (safeParts.count == 0) return nil;
-    return [safeParts componentsJoinedByString:@"/"];
+    return safeParts.count > 0 ? [safeParts componentsJoinedByString:@"/"] : nil;
+}
+
+- (void)closeActiveUploadFileLocked {
+    if (_activeUploadFP) {
+        fclose(_activeUploadFP);
+        _activeUploadFP = NULL;
+    }
+    _activeUploadIndex = UINT32_MAX;
 }
 
 - (void)attachToCliprdrContext:(CliprdrClientContext *)context {
@@ -211,7 +211,10 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
 - (void)detach {
     std::lock_guard<std::mutex> lock(_mutex);
     [self abortIncomingDownloadLocked];
+    [self closeActiveUploadFileLocked];
     _outgoingFiles.clear();
+    _outgoingFileCompleted.clear();
+    _uploadScratchBuf.clear();
     if (_pollTimer) {
         dispatch_source_cancel(_pollTimer);
         _pollTimer = nil;
@@ -230,23 +233,14 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
     __weak TeleFukuClipboardBridge *weakSelf = self;
     _pollTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(_pollTimer, dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), 400 * NSEC_PER_MSEC, 100 * NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(_pollTimer, ^{
-        [weakSelf checkLocalPasteboardChange];
-    });
+    dispatch_source_set_event_handler(_pollTimer, ^{ [weakSelf checkLocalPasteboardChange]; });
     dispatch_resume(_pollTimer);
 }
 
 - (void)checkLocalPasteboardChange {
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
-    NSInteger currentCount = pb.changeCount;
-    if (currentCount == _lastChangeCount) {
-        return;
-    }
+    NSInteger currentCount = [NSPasteboard generalPasteboard].changeCount;
+    if (currentCount == _lastChangeCount) return;
     _lastChangeCount = currentCount;
-    if (_suppressNextLocalChange) {
-        _suppressNextLocalChange = NO;
-        return;
-    }
     [self sendLocalFormatList];
 }
 
@@ -264,29 +258,15 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         NSString *rootPath = url.path;
         BOOL isDir = NO;
         if (![fm fileExistsAtPath:rootPath isDirectory:&isDir]) continue;
-
         NSString *rootName = rootPath.lastPathComponent;
         if (rootName.length == 0) continue;
 
         if (!isDir) {
-            NSDictionary *attrs = [fm attributesOfItemAtPath:rootPath error:nil];
-            uint64_t size = [attrs[NSFileSize] unsignedLongLongValue];
-            OutgoingFileEntry entry;
-            entry.localPath = rootPath.UTF8String;
-            entry.relativeWinPath = rootName.UTF8String;
-            entry.fileSize = size;
-            entry.isDirectory = NO;
-            entries.push_back(std::move(entry));
+            uint64_t size = [[fm attributesOfItemAtPath:rootPath error:nil][NSFileSize] unsignedLongLongValue];
+            entries.push_back({rootPath.UTF8String, rootName.UTF8String, size, NO});
             totalBytes += size;
         } else {
-            // Add directory descriptor itself first
-            OutgoingFileEntry dirEntry;
-            dirEntry.localPath = rootPath.UTF8String;
-            dirEntry.relativeWinPath = rootName.UTF8String;
-            dirEntry.fileSize = 0;
-            dirEntry.isDirectory = YES;
-            entries.push_back(std::move(dirEntry));
-
+            entries.push_back({rootPath.UTF8String, rootName.UTF8String, 0, YES});
             NSDirectoryEnumerator<NSURL *> *enumerator = [fm enumeratorAtURL:url
                                                   includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLFileSizeKey]
                                                                      options:0
@@ -295,9 +275,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                 NSString *childPath = childURL.path;
                 if (![childPath hasPrefix:rootPath]) continue;
                 NSString *subRel = [childPath substringFromIndex:rootPath.length];
-                while ([subRel hasPrefix:@"/"]) {
-                    subRel = [subRel substringFromIndex:1];
-                }
+                while ([subRel hasPrefix:@"/"]) subRel = [subRel substringFromIndex:1];
                 if (subRel.length == 0) continue;
                 NSString *winRel = [[NSString stringWithFormat:@"%@\\%@", rootName, subRel]
                                     stringByReplacingOccurrencesOfString:@"/" withString:@"\\"];
@@ -305,50 +283,41 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                 NSNumber *isDirNum = nil;
                 [childURL getResourceValue:&isDirNum forKey:NSURLIsDirectoryKey error:nil];
                 BOOL childIsDir = isDirNum.boolValue;
-
                 uint64_t childSize = 0;
                 if (!childIsDir) {
                     NSNumber *sizeNum = nil;
                     [childURL getResourceValue:&sizeNum forKey:NSURLFileSizeKey error:nil];
                     childSize = sizeNum.unsignedLongLongValue;
                 }
-
-                OutgoingFileEntry childEntry;
-                childEntry.localPath = childPath.UTF8String;
-                childEntry.relativeWinPath = winRel.UTF8String;
-                childEntry.fileSize = childSize;
-                childEntry.isDirectory = childIsDir;
-                entries.push_back(std::move(childEntry));
+                entries.push_back({childPath.UTF8String, winRel.UTF8String, childSize, childIsDir});
                 totalBytes += childSize;
             }
         }
     }
-
     return !entries.empty();
+}
+
+- (void)resetOutgoingLockedWithEntries:(std::vector<OutgoingFileEntry> &&)entries totalBytes:(uint64_t)totalBytes {
+    [self closeActiveUploadFileLocked];
+    _outgoingFiles = std::move(entries);
+    _outgoingFileCompleted.assign(_outgoingFiles.size(), false);
+    _outgoingTotalBytes = totalBytes;
+    _outgoingSentBytes = 0;
+    _outgoingCompletedFiles = 0;
+    _lastProgressEmitNs = 0;
 }
 
 - (BOOL)stageOutgoingFileURLs:(NSArray<NSURL *> *)urls {
     if (urls.count == 0) return NO;
-
     std::vector<OutgoingFileEntry> entries;
     uint64_t totalBytes = 0;
-    if (![self collectOutgoingFilesFromURLs:urls intoEntries:entries totalBytes:totalBytes]) {
-        return NO;
-    }
+    if (![self collectOutgoingFilesFromURLs:urls intoEntries:entries totalBytes:totalBytes]) return NO;
 
     std::lock_guard<std::mutex> lock(_mutex);
     if (!_cliprdr || !_cliprdr->ClientFormatList) return NO;
+    [self resetOutgoingLockedWithEntries:std::move(entries) totalBytes:totalBytes];
 
-    _outgoingFiles = std::move(entries);
-    _outgoingTotalBytes = totalBytes;
-    _outgoingSentBytes = 0;
-    _outgoingCompletedFiles = 0;
-    _lastUploadedIndex = UINT32_MAX;
-
-    CLIPRDR_FORMAT fileFmt = {};
-    fileFmt.formatId = _localFileGroupFormatId;
-    fileFmt.formatName = (char *)"FileGroupDescriptorW";
-
+    CLIPRDR_FORMAT fileFmt = {_localFileGroupFormatId, (char *)"FileGroupDescriptorW"};
     CLIPRDR_FORMAT_LIST list = {};
     list.common.msgType = CB_FORMAT_LIST;
     list.numFormats = 1;
@@ -362,15 +331,14 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                                          total:(NSInteger)_outgoingFiles.size()
                                          bytes:0
                                     totalBytes:_outgoingTotalBytes
-                                         error:nil];
+                                         error:nil
+                                         force:YES];
     return YES;
 }
 
 - (void)sendLocalFormatList {
     NSPasteboard *pb = [NSPasteboard generalPasteboard];
     NSArray<NSPasteboardType> *types = pb.types ?: @[];
-
-    // Check if user copied files/folders in macOS Finder (⌘C)
     NSArray<NSURL *> *fileURLs = [pb readObjectsForClasses:@[[NSURL class]]
                                                    options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
 
@@ -382,58 +350,24 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
     if (!_cliprdr || !_cliprdr->ClientFormatList) return;
 
     std::vector<CLIPRDR_FORMAT> formats;
-
     if (hasFiles && _serverSupportsFileClip) {
-        _outgoingFiles = std::move(stagedEntries);
-        _outgoingTotalBytes = stagedTotalBytes;
-        _outgoingSentBytes = 0;
-        _outgoingCompletedFiles = 0;
-        _lastUploadedIndex = UINT32_MAX;
-
-        CLIPRDR_FORMAT fileFmt = {};
-        fileFmt.formatId = _localFileGroupFormatId;
-        fileFmt.formatName = (char *)"FileGroupDescriptorW";
-        formats.push_back(fileFmt);
+        [self resetOutgoingLockedWithEntries:std::move(stagedEntries) totalBytes:stagedTotalBytes];
+        formats.push_back({_localFileGroupFormatId, (char *)"FileGroupDescriptorW"});
     }
-
     if ([types containsObject:NSPasteboardTypeString]) {
-        CLIPRDR_FORMAT unicodeFmt = {};
-        unicodeFmt.formatId = CF_UNICODETEXT;
-        unicodeFmt.formatName = NULL;
-        formats.push_back(unicodeFmt);
-
-        CLIPRDR_FORMAT textFmt = {};
-        textFmt.formatId = CF_TEXT;
-        textFmt.formatName = NULL;
-        formats.push_back(textFmt);
+        formats.push_back({CF_UNICODETEXT, NULL});
+        formats.push_back({CF_TEXT, NULL});
     }
-
     if ([types containsObject:NSPasteboardTypeRTF]) {
-        CLIPRDR_FORMAT rtfFmt = {};
-        rtfFmt.formatId = ClipboardRegisterFormat(_systemClipboard, "Rich Text Format");
-        rtfFmt.formatName = (char *)"Rich Text Format";
-        formats.push_back(rtfFmt);
+        formats.push_back({ClipboardRegisterFormat(_systemClipboard, "Rich Text Format"), (char *)"Rich Text Format"});
     }
-
     if ([types containsObject:NSPasteboardTypeHTML]) {
-        CLIPRDR_FORMAT htmlFmt = {};
-        htmlFmt.formatId = ClipboardRegisterFormat(_systemClipboard, "HTML Format");
-        htmlFmt.formatName = (char *)"HTML Format";
-        formats.push_back(htmlFmt);
+        formats.push_back({ClipboardRegisterFormat(_systemClipboard, "HTML Format"), (char *)"HTML Format"});
     }
-
     if (!hasFiles && ([types containsObject:NSPasteboardTypePNG] || [types containsObject:NSPasteboardTypeTIFF])) {
-        CLIPRDR_FORMAT pngFmt = {};
-        pngFmt.formatId = ClipboardRegisterFormat(_systemClipboard, "PNG");
-        pngFmt.formatName = (char *)"PNG";
-        formats.push_back(pngFmt);
-
-        CLIPRDR_FORMAT dibFmt = {};
-        dibFmt.formatId = CF_DIB;
-        dibFmt.formatName = NULL;
-        formats.push_back(dibFmt);
+        formats.push_back({ClipboardRegisterFormat(_systemClipboard, "PNG"), (char *)"PNG"});
+        formats.push_back({CF_DIB, NULL});
     }
-
     if (formats.empty()) return;
 
     CLIPRDR_FORMAT_LIST list = {};
@@ -476,9 +410,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         _cliprdr->ClientCapabilities(_cliprdr, &caps);
     }
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self sendLocalFormatList];
-    });
+    dispatch_async(dispatch_get_main_queue(), ^{ [self sendLocalFormatList]; });
     return CHANNEL_RC_OK;
 }
 
@@ -492,51 +424,30 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         resp.common.msgFlags = CB_RESPONSE_OK;
         _cliprdr->ClientFormatListResponse(_cliprdr, &resp);
     }
-
     if (!formatList || formatList->numFormats == 0) return CHANNEL_RC_OK;
 
-    uint32_t bestFormat = 0;
-    _remoteHtmlFormatId = 0;
-    _remoteRtfFormatId = 0;
-    _remotePngFormatId = 0;
-    _remoteFileGroupFormatId = 0;
-
-    BOOL hasUnicodeText = NO;
-    BOOL hasDib = NO;
+    _remoteHtmlFormatId = _remoteRtfFormatId = _remotePngFormatId = _remoteFileGroupFormatId = 0;
+    BOOL hasUnicodeText = NO, hasDib = NO;
 
     for (UINT32 i = 0; i < formatList->numFormats; i++) {
         const CLIPRDR_FORMAT &fmt = formatList->formats[i];
-        if (fmt.formatId == CF_UNICODETEXT) {
-            hasUnicodeText = YES;
-        } else if (fmt.formatId == CF_DIB) {
-            hasDib = YES;
-        } else if (fmt.formatName) {
-            if (strcasecmp(fmt.formatName, "FileGroupDescriptorW") == 0) {
-                _remoteFileGroupFormatId = fmt.formatId;
-            } else if (strcasecmp(fmt.formatName, "PNG") == 0) {
-                _remotePngFormatId = fmt.formatId;
-            } else if (strcasecmp(fmt.formatName, "HTML Format") == 0) {
-                _remoteHtmlFormatId = fmt.formatId;
-            } else if (strcasecmp(fmt.formatName, "Rich Text Format") == 0) {
-                _remoteRtfFormatId = fmt.formatId;
-            }
+        if (fmt.formatId == CF_UNICODETEXT) hasUnicodeText = YES;
+        else if (fmt.formatId == CF_DIB) hasDib = YES;
+        else if (fmt.formatName) {
+            if (strcasecmp(fmt.formatName, "FileGroupDescriptorW") == 0) _remoteFileGroupFormatId = fmt.formatId;
+            else if (strcasecmp(fmt.formatName, "PNG") == 0) _remotePngFormatId = fmt.formatId;
+            else if (strcasecmp(fmt.formatName, "HTML Format") == 0) _remoteHtmlFormatId = fmt.formatId;
+            else if (strcasecmp(fmt.formatName, "Rich Text Format") == 0) _remoteRtfFormatId = fmt.formatId;
         }
     }
 
-    // Prioritize Windows file list (Ctrl+C on files in Windows Explorer!)
-    if (_remoteFileGroupFormatId != 0) {
-        bestFormat = _remoteFileGroupFormatId;
-    } else if (_remotePngFormatId != 0 && !hasUnicodeText) {
-        bestFormat = _remotePngFormatId;
-    } else if (hasDib && !hasUnicodeText) {
-        bestFormat = CF_DIB;
-    } else if (hasUnicodeText) {
-        bestFormat = CF_UNICODETEXT;
-    } else if (_remoteRtfFormatId != 0) {
-        bestFormat = _remoteRtfFormatId;
-    } else if (_remoteHtmlFormatId != 0) {
-        bestFormat = _remoteHtmlFormatId;
-    }
+    uint32_t bestFormat = 0;
+    if (_remoteFileGroupFormatId != 0) bestFormat = _remoteFileGroupFormatId;
+    else if (_remotePngFormatId != 0 && !hasUnicodeText) bestFormat = _remotePngFormatId;
+    else if (hasDib && !hasUnicodeText) bestFormat = CF_DIB;
+    else if (hasUnicodeText) bestFormat = CF_UNICODETEXT;
+    else if (_remoteRtfFormatId != 0) bestFormat = _remoteRtfFormatId;
+    else if (_remoteHtmlFormatId != 0) bestFormat = _remoteHtmlFormatId;
 
     if (bestFormat != 0 && _cliprdr->ClientFormatDataRequest) {
         _requestedFormatId = bestFormat;
@@ -545,7 +456,6 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         req.requestedFormatId = bestFormat;
         _cliprdr->ClientFormatDataRequest(_cliprdr, &req);
     }
-
     return CHANNEL_RC_OK;
 }
 
@@ -556,10 +466,8 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
 
 - (UINT)handleServerFormatDataRequest:(const CLIPRDR_FORMAT_DATA_REQUEST *)request {
     if (!request) return CHANNEL_RC_OK;
-
     uint32_t formatId = request->requestedFormatId;
 
-    // 1. Handle outgoing FileGroupDescriptorW (macOS -> Windows)
     {
         std::lock_guard<std::mutex> lock(_mutex);
         if (formatId == _localFileGroupFormatId && !_outgoingFiles.empty()) {
@@ -576,20 +484,14 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                 NSString *relStr = [NSString stringWithUTF8String:entry.relativeWinPath.c_str()] ?: @"";
                 NSData *utf16 = [relStr dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
                 size_t copyBytes = MIN(utf16.length, (size_t)(259 * sizeof(WCHAR)));
-                if (utf16.bytes && copyBytes > 0) {
-                    memcpy(fd.cFileName, utf16.bytes, copyBytes);
-                }
+                if (utf16.bytes && copyBytes > 0) memcpy(fd.cFileName, utf16.bytes, copyBytes);
                 descriptors.push_back(fd);
             }
 
             BYTE *serialized = NULL;
             UINT32 serializedLen = 0;
             UINT status = cliprdr_serialize_file_list_ex(
-                CB_STREAM_FILECLIP_ENABLED,
-                descriptors.data(),
-                (UINT32)descriptors.size(),
-                &serialized,
-                &serializedLen
+                CB_STREAM_FILECLIP_ENABLED, descriptors.data(), (UINT32)descriptors.size(), &serialized, &serializedLen
             );
 
             CLIPRDR_FORMAT_DATA_RESPONSE resp = {};
@@ -600,10 +502,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                 resp.requestedFormatData = serialized;
             } else {
                 resp.common.msgFlags = CB_RESPONSE_FAIL;
-                resp.common.dataLen = 0;
-                resp.requestedFormatData = NULL;
             }
-
             UINT rc = (_cliprdr && _cliprdr->ClientFormatDataResponse)
                 ? _cliprdr->ClientFormatDataResponse(_cliprdr, &resp)
                 : CHANNEL_RC_OK;
@@ -612,14 +511,13 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         }
     }
 
-    // 2. Handle standard text/RTF/HTML/image formats from macOS NSPasteboard
     __block NSData *payload = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         if (formatId == CF_UNICODETEXT) {
             NSString *str = [pb stringForType:NSPasteboardTypeString];
             if (str) {
-                NSString *crlf = [str stringByReplacingOccurrencesOfString:@"\n" withString:@"\r\n"];
+                NSString *crlf = [TeleFukuClipboardBridge normalizeToWindowsCRLF:str];
                 NSMutableData *utf16 = [[crlf dataUsingEncoding:NSUTF16LittleEndianStringEncoding] mutableCopy];
                 uint16_t nul = 0;
                 [utf16 appendBytes:&nul length:sizeof(nul)];
@@ -628,7 +526,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         } else if (formatId == CF_TEXT) {
             NSString *str = [pb stringForType:NSPasteboardTypeString];
             if (str) {
-                NSString *crlf = [str stringByReplacingOccurrencesOfString:@"\n" withString:@"\r\n"];
+                NSString *crlf = [TeleFukuClipboardBridge normalizeToWindowsCRLF:str];
                 NSMutableData *utf8 = [[crlf dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
                 uint8_t nul = 0;
                 [utf8 appendBytes:&nul length:1];
@@ -642,8 +540,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                 UINT32 htmlId = ClipboardGetFormatId(self->_systemClipboard, "text/html");
                 if (htmlId != 0 && ClipboardSetData(self->_systemClipboard, htmlId, htmlData.bytes, (UINT32)htmlData.length)) {
                     UINT32 outSize = 0;
-                    UINT32 cfHtmlId = ClipboardGetFormatId(self->_systemClipboard, "HTML Format");
-                    void *converted = ClipboardGetData(self->_systemClipboard, cfHtmlId, &outSize);
+                    void *converted = ClipboardGetData(self->_systemClipboard, ClipboardGetFormatId(self->_systemClipboard, "HTML Format"), &outSize);
                     if (converted && outSize > 0) {
                         payload = [NSData dataWithBytes:converted length:outSize];
                         free(converted);
@@ -653,21 +550,15 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         } else if (formatId == ClipboardGetFormatId(self->_systemClipboard, "PNG")) {
             NSData *png = [pb dataForType:NSPasteboardTypePNG];
             if (!png) {
-                NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
-                if (tiff) {
-                    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
-                    png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                if (NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF]) {
+                    png = [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
                 }
             }
             payload = png;
         } else if (formatId == CF_DIB) {
-            NSData *imgData = [pb dataForType:NSPasteboardTypeTIFF] ?: [pb dataForType:NSPasteboardTypePNG];
-            if (imgData) {
-                NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:imgData];
-                NSData *bmp = [rep representationUsingType:NSBitmapImageFileTypeBMP properties:@{}];
-                if (bmp.length > 14) {
-                    payload = [bmp subdataWithRange:NSMakeRange(14, bmp.length - 14)];
-                }
+            if (NSData *imgData = [pb dataForType:NSPasteboardTypeTIFF] ?: [pb dataForType:NSPasteboardTypePNG]) {
+                NSData *bmp = [[NSBitmapImageRep imageRepWithData:imgData] representationUsingType:NSBitmapImageFileTypeBMP properties:@{}];
+                if (bmp.length > 14) payload = [bmp subdataWithRange:NSMakeRange(14, bmp.length - 14)];
             }
         }
     });
@@ -683,10 +574,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         resp.requestedFormatData = (const BYTE *)payload.bytes;
     } else {
         resp.common.msgFlags = CB_RESPONSE_FAIL;
-        resp.common.dataLen = 0;
-        resp.requestedFormatData = NULL;
     }
-
     return _cliprdr->ClientFormatDataResponse(_cliprdr, &resp);
 }
 
@@ -694,7 +582,6 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
 
 - (UINT)handleServerFileContentsRequest:(const CLIPRDR_FILE_CONTENTS_REQUEST *)request {
     if (!request) return CHANNEL_RC_OK;
-
     std::lock_guard<std::mutex> lock(_mutex);
     if (!_cliprdr || !_cliprdr->ClientFileContentsResponse) return CHANNEL_RC_OK;
 
@@ -708,7 +595,6 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
     }
 
     const OutgoingFileEntry &entry = _outgoingFiles[request->listIndex];
-
     if (request->dwFlags & FILECONTENTS_SIZE) {
         uint64_t sizeLE = entry.fileSize;
         resp.common.msgFlags = CB_RESPONSE_OK;
@@ -721,31 +607,40 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         uint64_t offset = ((uint64_t)request->nPositionHigh << 32) | (uint64_t)request->nPositionLow;
         uint32_t toRead = request->cbRequested;
 
-        FILE *fp = fopen(entry.localPath.c_str(), "rb");
-        if (!fp) {
-            resp.common.msgFlags = CB_RESPONSE_FAIL;
-            return _cliprdr->ClientFileContentsResponse(_cliprdr, &resp);
+        // Reuse cached FILE* across sequential chunks of the same file (eliminates per-chunk fopen/fclose syscalls)
+        if (_activeUploadIndex != request->listIndex || !_activeUploadFP) {
+            [self closeActiveUploadFileLocked];
+            _activeUploadFP = fopen(entry.localPath.c_str(), "rb");
+            if (!_activeUploadFP) {
+                resp.common.msgFlags = CB_RESPONSE_FAIL;
+                return _cliprdr->ClientFileContentsResponse(_cliprdr, &resp);
+            }
+            _activeUploadIndex = request->listIndex;
         }
 
-        std::vector<uint8_t> buf(toRead);
-        size_t bytesRead = 0;
-        if (fseeko(fp, (off_t)offset, SEEK_SET) == 0 && toRead > 0) {
-            bytesRead = fread(buf.data(), 1, toRead, fp);
+        if (_uploadScratchBuf.size() < toRead) {
+            _uploadScratchBuf.resize(toRead);
         }
-        fclose(fp);
+        size_t bytesRead = 0;
+        if (toRead > 0 && fseeko(_activeUploadFP, (off_t)offset, SEEK_SET) == 0) {
+            bytesRead = fread(_uploadScratchBuf.data(), 1, toRead, _activeUploadFP);
+        }
 
         resp.common.msgFlags = CB_RESPONSE_OK;
         resp.cbRequested = (UINT32)bytesRead;
-        resp.requestedData = bytesRead > 0 ? buf.data() : NULL;
+        resp.requestedData = bytesRead > 0 ? _uploadScratchBuf.data() : NULL;
         UINT rc = _cliprdr->ClientFileContentsResponse(_cliprdr, &resp);
 
-        _outgoingSentBytes = MIN(_outgoingTotalBytes, _outgoingSentBytes + bytesRead);
         BOOL finishedThisFile = (offset + bytesRead >= entry.fileSize);
-        if (finishedThisFile && _lastUploadedIndex != request->listIndex) {
-            _lastUploadedIndex = request->listIndex;
-            _outgoingCompletedFiles += 1;
+        if (finishedThisFile) {
+            [self closeActiveUploadFileLocked];
+            if (request->listIndex < _outgoingFileCompleted.size() && !_outgoingFileCompleted[request->listIndex]) {
+                _outgoingFileCompleted[request->listIndex] = true;
+                _outgoingCompletedFiles += 1;
+            }
         }
-        BOOL allDone = (_outgoingSentBytes >= _outgoingTotalBytes && _outgoingTotalBytes > 0);
+        _outgoingSentBytes = MIN(_outgoingTotalBytes, _outgoingSentBytes + bytesRead);
+        BOOL allDone = (_outgoingCompletedFiles >= (NSInteger)_outgoingFiles.size()) || (_outgoingTotalBytes > 0 && _outgoingSentBytes >= _outgoingTotalBytes);
         NSString *fname = [[NSString stringWithUTF8String:entry.relativeWinPath.c_str()] lastPathComponent] ?: @"檔案";
 
         [self emitTransferStateLockedWithDirection:TeleFukuFileTransferDirectionUpload
@@ -755,7 +650,8 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                                              total:(NSInteger)_outgoingFiles.size()
                                              bytes:_outgoingSentBytes
                                         totalBytes:_outgoingTotalBytes
-                                             error:nil];
+                                             error:nil
+                                             force:allDone || finishedThisFile];
         return rc;
     }
 
@@ -770,8 +666,17 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         return CHANNEL_RC_OK;
     }
 
-    // 1. Incoming FileGroupDescriptorW (Windows -> macOS!)
-    if (_requestedFormatId == _remoteFileGroupFormatId && _remoteFileGroupFormatId != 0) {
+    uint32_t fmtId, rtfId, htmlId, pngId, fileGroupId;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        fmtId = _requestedFormatId;
+        rtfId = _remoteRtfFormatId;
+        htmlId = _remoteHtmlFormatId;
+        pngId = _remotePngFormatId;
+        fileGroupId = _remoteFileGroupFormatId;
+    }
+
+    if (fmtId == fileGroupId && fileGroupId != 0) {
         FILEDESCRIPTORW *descriptors = NULL;
         UINT32 count = 0;
         UINT parseRC = cliprdr_parse_file_list(response->requestedFormatData, response->common.dataLen, &descriptors, &count);
@@ -779,56 +684,45 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
             free(descriptors);
             return CHANNEL_RC_OK;
         }
-
         std::lock_guard<std::mutex> lock(_mutex);
         [self startIncomingDownloadLockedWithDescriptors:descriptors count:count];
         free(descriptors);
         return CHANNEL_RC_OK;
     }
 
-    // 2. Standard text / RTF / HTML / bitmap clipboard
     NSData *rawData = [NSData dataWithBytes:response->requestedFormatData length:response->common.dataLen];
-    uint32_t fmtId = _requestedFormatId;
-    uint32_t rtfId = _remoteRtfFormatId;
-    uint32_t htmlId = _remoteHtmlFormatId;
-    uint32_t pngId = _remotePngFormatId;
-
     dispatch_async(dispatch_get_main_queue(), ^{
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
-        self->_suppressNextLocalChange = YES;
         [pb clearContents];
 
         if (fmtId == CF_UNICODETEXT) {
             NSString *str = [[NSString alloc] initWithData:rawData encoding:NSUTF16LittleEndianStringEncoding];
             str = [str stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\0"]];
-            str = [str stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
-            if (str) {
-                [pb setString:str forType:NSPasteboardTypeString];
-            }
+            if (str) [pb setString:[TeleFukuClipboardBridge normalizeToMacLF:str] forType:NSPasteboardTypeString];
         } else if (fmtId == rtfId && rtfId != 0) {
             [pb setData:rawData forType:NSPasteboardTypeRTF];
         } else if (fmtId == htmlId && htmlId != 0) {
             [pb setData:rawData forType:NSPasteboardTypeHTML];
         } else if (fmtId == pngId && pngId != 0) {
             [pb setData:rawData forType:NSPasteboardTypePNG];
-        } else if (fmtId == CF_DIB && rawData.length >= 40) {
-            uint32_t fileSize = (uint32_t)(14 + rawData.length);
+        } else if (fmtId == CF_DIB && rawData.length >= 40 && rawData.length <= (UINT32_MAX - 14)) {
             uint32_t headerSize = 0;
             [rawData getBytes:&headerSize length:sizeof(uint32_t)];
-            uint32_t pixelOffset = 14 + headerSize;
-            uint8_t bmpHeader[14] = {'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-            memcpy(&bmpHeader[2], &fileSize, 4);
-            memcpy(&bmpHeader[10], &pixelOffset, 4);
-            NSMutableData *bmpData = [NSMutableData dataWithBytes:bmpHeader length:14];
-            [bmpData appendData:rawData];
-            NSImage *img = [[NSImage alloc] initWithData:bmpData];
-            if (img) {
-                [pb writeObjects:@[img]];
+            if (headerSize >= 40 && headerSize <= rawData.length) {
+                uint32_t fileSize = (uint32_t)(14 + rawData.length);
+                uint32_t pixelOffset = 14 + headerSize;
+                uint8_t bmpHeader[14] = {'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+                memcpy(&bmpHeader[2], &fileSize, 4);
+                memcpy(&bmpHeader[10], &pixelOffset, 4);
+                NSMutableData *bmpData = [NSMutableData dataWithCapacity:14 + rawData.length];
+                [bmpData appendBytes:bmpHeader length:14];
+                [bmpData appendData:rawData];
+                if (NSImage *img = [[NSImage alloc] initWithData:bmpData]) [pb writeObjects:@[img]];
             }
         }
+        // Main-queue synchronous update of _lastChangeCount avoids eating the user's next local ⌘C!
         self->_lastChangeCount = pb.changeCount;
     });
-
     return CHANNEL_RC_OK;
 }
 
@@ -854,30 +748,25 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                         URLByAppendingPathComponent:batchName isDirectory:YES];
 
     NSFileManager *fm = [NSFileManager defaultManager];
-    if (![fm createDirectoryAtURL:batchURL withIntermediateDirectories:YES attributes:nil error:nil]) {
-        return;
-    }
+    if (![fm createDirectoryAtURL:batchURL withIntermediateDirectories:YES attributes:nil error:nil]) return;
 
     NSString *standardizedBatchPath = batchURL.URLByStandardizingPath.path;
     NSString *standardizedBatchPrefix = [standardizedBatchPath hasSuffix:@"/"]
-        ? standardizedBatchPath
-        : [standardizedBatchPath stringByAppendingString:@"/"];
+        ? standardizedBatchPath : [standardizedBatchPath stringByAppendingString:@"/"];
     _incomingBatchDir = standardizedBatchPath;
     _incomingTopLevelURLs = [NSMutableArray array];
     NSMutableSet<NSString *> *seenTopLevel = [NSMutableSet set];
-    _incomingTotalBytes = 0;
-    _incomingReceivedBytes = 0;
+    _incomingTotalBytes = _incomingReceivedBytes = 0;
     _incomingCompletedCount = 0;
+    _lastProgressEmitNs = 0;
 
     for (UINT32 i = 0; i < count; i++) {
         const FILEDESCRIPTORW &fd = descriptors[i];
-        NSString *rawWinName = utf16le_wchar_to_nsstring(fd.cFileName, 260);
-        NSString *safeRel = [TeleFukuClipboardBridge sanitizedRelativePathFromWindowsPath:rawWinName];
+        NSString *safeRel = [TeleFukuClipboardBridge sanitizedRelativePathFromWindowsPath:utf16le_wchar_to_nsstring(fd.cFileName, 260)];
         if (!safeRel) continue;
 
         NSURL *destURL = [batchURL URLByAppendingPathComponent:safeRel];
         NSString *stdDestPath = destURL.URLByStandardizingPath.path;
-        // Double-check strict containment inside batch directory (with trailing slash to prevent sibling-prefix bypass)
         if (![stdDestPath hasPrefix:standardizedBatchPrefix]) continue;
 
         NSString *topComponent = [[safeRel componentsSeparatedByString:@"/"] firstObject];
@@ -891,33 +780,18 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
             [fm createDirectoryAtURL:destURL withIntermediateDirectories:YES attributes:nil error:nil];
             continue;
         }
-
-        // Ensure parent directory exists
         [fm createDirectoryAtURL:[destURL URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
 
-        uint64_t size = 0;
         BOOL hasKnownSize = (fd.dwFlags & FD_FILESIZE) != 0;
-        if (hasKnownSize) {
-            size = ((uint64_t)fd.nFileSizeHigh << 32) | (uint64_t)fd.nFileSizeLow;
-        }
-
-        IncomingFileEntry entry;
-        entry.listIndex = i;
-        entry.localPath = stdDestPath.UTF8String;
-        entry.displayName = safeRel.lastPathComponent.UTF8String;
-        entry.expectedSize = size;
-        entry.hasKnownSize = hasKnownSize;
-        entry.isDirectory = NO;
-        _incomingFiles.push_back(std::move(entry));
+        uint64_t size = hasKnownSize ? (((uint64_t)fd.nFileSizeHigh << 32) | (uint64_t)fd.nFileSizeLow) : 0;
+        _incomingFiles.push_back({i, stdDestPath.UTF8String, safeRel.lastPathComponent.UTF8String, size, hasKnownSize, NO});
         _incomingTotalBytes += size;
     }
 
     if (_incomingFiles.empty()) {
-        // Only empty directories were copied — publish immediately!
         [self finishIncomingDownloadLocked];
         return;
     }
-
     _isDownloading = YES;
     _currentDownloadPos = 0;
     [self requestNextIncomingFileLocked];
@@ -928,12 +802,10 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         [self abortIncomingDownloadLocked];
         return;
     }
-
     if (_currentDownloadFP) {
         fclose(_currentDownloadFP);
         _currentDownloadFP = NULL;
     }
-
     if (_currentDownloadPos >= _incomingFiles.size()) {
         [self finishIncomingDownloadLocked];
         return;
@@ -951,9 +823,9 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                                          total:(NSInteger)_incomingFiles.size()
                                          bytes:_incomingReceivedBytes
                                     totalBytes:_incomingTotalBytes
-                                         error:nil];
+                                         error:nil
+                                         force:YES];
 
-    // Always request exact FILECONTENTS_SIZE first per MS-RDPECLIP spec
     _awaitingFileSize = YES;
     CLIPRDR_FILE_CONTENTS_REQUEST req = {};
     req.common.msgType = CB_FILECONTENTS_REQUEST;
@@ -965,8 +837,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
 }
 
 - (void)requestNextChunkLocked {
-    if (!_isDownloading || !_cliprdr || !_cliprdr->ClientFileContentsRequest) return;
-    if (_currentDownloadPos >= _incomingFiles.size()) return;
+    if (!_isDownloading || !_cliprdr || !_cliprdr->ClientFileContentsRequest || _currentDownloadPos >= _incomingFiles.size()) return;
 
     const IncomingFileEntry &entry = _incomingFiles[_currentDownloadPos];
     if (_currentFileOffset >= _currentFileSize) {
@@ -976,8 +847,7 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         return;
     }
 
-    uint64_t remaining = _currentFileSize - _currentFileOffset;
-    uint32_t chunk = (uint32_t)MIN((uint64_t)kFileDownloadChunkSize, remaining);
+    uint32_t chunk = (uint32_t)MIN((uint64_t)kFileDownloadChunkSize, _currentFileSize - _currentFileOffset);
     _activeStreamId = _nextStreamId++;
     _awaitingFileSize = NO;
 
@@ -994,7 +864,6 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
 
 - (UINT)handleServerFileContentsResponse:(const CLIPRDR_FILE_CONTENTS_RESPONSE *)response {
     if (!response) return CHANNEL_RC_OK;
-
     std::lock_guard<std::mutex> lock(_mutex);
     if (!_isDownloading || response->streamId != _activeStreamId || _currentDownloadPos >= _incomingFiles.size()) {
         return CHANNEL_RC_OK;
@@ -1002,19 +871,14 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
 
     if ((response->common.msgFlags & CB_RESPONSE_OK) == 0) {
         [self emitTransferStateLockedWithDirection:TeleFukuFileTransferDirectionDownload
-                                            active:NO
-                                          fileName:@""
-                                         completed:_incomingCompletedCount
-                                             total:(NSInteger)_incomingFiles.size()
-                                             bytes:_incomingReceivedBytes
-                                        totalBytes:_incomingTotalBytes
-                                             error:@"遠端主機拒絕或中斷檔案內容傳輸"];
+                                            active:NO fileName:@"" completed:_incomingCompletedCount
+                                             total:(NSInteger)_incomingFiles.size() bytes:_incomingReceivedBytes
+                                        totalBytes:_incomingTotalBytes error:@"遠端主機拒絕或中斷檔案內容傳輸" force:YES];
         [self abortIncomingDownloadLocked];
         return CHANNEL_RC_OK;
     }
 
     IncomingFileEntry &entry = _incomingFiles[_currentDownloadPos];
-
     if (_awaitingFileSize) {
         if (response->cbRequested >= sizeof(uint64_t) && response->requestedData) {
             uint64_t actualSize = 0;
@@ -1033,7 +897,6 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
             return CHANNEL_RC_OK;
         }
         if (_currentFileSize == 0) {
-            // Empty 0-byte file already created cleanly
             _incomingCompletedCount += 1;
             _currentDownloadPos += 1;
             [self requestNextIncomingFileLocked];
@@ -1043,13 +906,19 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
         return CHANNEL_RC_OK;
     }
 
-    // Received FILECONTENTS_RANGE chunk
     if (response->cbRequested > 0 && response->requestedData && _currentDownloadFP) {
-        fwrite(response->requestedData, 1, response->cbRequested, _currentDownloadFP);
-        _currentFileOffset += response->cbRequested;
-        _incomingReceivedBytes += response->cbRequested;
+        size_t written = fwrite(response->requestedData, 1, response->cbRequested, _currentDownloadFP);
+        if (written != response->cbRequested) {
+            [self emitTransferStateLockedWithDirection:TeleFukuFileTransferDirectionDownload
+                                                active:NO fileName:@"" completed:_incomingCompletedCount
+                                                 total:(NSInteger)_incomingFiles.size() bytes:_incomingReceivedBytes
+                                            totalBytes:_incomingTotalBytes error:@"本機磁碟寫入失敗（空間不足或權限錯誤）" force:YES];
+            [self abortIncomingDownloadLocked];
+            return CHANNEL_RC_OK;
+        }
+        _currentFileOffset += written;
+        _incomingReceivedBytes += written;
     } else if (response->cbRequested == 0) {
-        // EOF reached early
         _currentFileOffset = _currentFileSize;
     }
 
@@ -1060,8 +929,8 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                                          total:(NSInteger)_incomingFiles.size()
                                          bytes:_incomingReceivedBytes
                                     totalBytes:MAX(_incomingTotalBytes, _incomingReceivedBytes)
-                                         error:nil];
-
+                                         error:nil
+                                         force:NO];
     [self requestNextChunkLocked];
     return CHANNEL_RC_OK;
 }
@@ -1078,25 +947,16 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
     uint64_t totalBytes = MAX(_incomingTotalBytes, _incomingReceivedBytes);
 
     [self emitTransferStateLockedWithDirection:TeleFukuFileTransferDirectionDownload
-                                        active:NO
-                                      fileName:@"已完成下載"
-                                     completed:total
-                                         total:total
-                                         bytes:totalBytes
-                                    totalBytes:totalBytes
-                                         error:nil];
-
+                                        active:NO fileName:@"已完成下載" completed:total total:total
+                                         bytes:totalBytes totalBytes:totalBytes error:nil force:YES];
     if (readyURLs.count == 0) return;
 
     id<TeleFukuClipboardBridgeDelegate> delegate = self.delegate;
     dispatch_async(dispatch_get_main_queue(), ^{
-        // Place real file URLs onto macOS NSPasteboard so ⌘V in Finder works immediately!
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
-        self->_suppressNextLocalChange = YES;
         [pb clearContents];
         [pb writeObjects:readyURLs];
         self->_lastChangeCount = pb.changeCount;
-
         [delegate clipboardBridgeDidReceiveRemoteFiles:readyURLs];
     });
 }
@@ -1108,7 +968,14 @@ static NSString *utf16le_wchar_to_nsstring(const WCHAR *wstr, size_t maxChars) {
                                        total:(NSInteger)total
                                        bytes:(uint64_t)bytes
                                   totalBytes:(uint64_t)totalBytes
-                                       error:(nullable NSString *)error {
+                                       error:(nullable NSString *)error
+                                       force:(BOOL)force {
+    uint64_t now = clip_now_ns();
+    if (!force && active && error == nil && (now - _lastProgressEmitNs) < kProgressEmitMinIntervalNs) {
+        return;
+    }
+    _lastProgressEmitNs = now;
+
     TeleFukuFileTransferState *state = [[TeleFukuFileTransferState alloc] init];
     state.direction = direction;
     state.isActive = active;

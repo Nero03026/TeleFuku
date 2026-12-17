@@ -7,14 +7,11 @@ import simd
 /// Ultra-low-latency direct CAMetalLayer renderer designed for Apple Silicon Unified Memory.
 ///
 /// Key optimizations:
-/// 1. Bypasses MTKView/AppKit `setNeedsDisplay` main-thread cycle by presenting directly to `CAMetalLayer`
-///    from a `.userInteractive` serial Metal render queue.
-/// 2. Triple-buffered `.storageModeShared` texture ring with per-slot dirty-rect tracking:
-///    FreeRDP's network thread only copies the dirty rectangle into RAM and triggers a lock-free
-///    `DispatchSourceUserDataOr` signal, never stalling on GPU or vsync.
-/// 3. Zero-overhead idle: zero timers or display links run when the remote screen is unchanged (< 0.1% CPU).
-/// 4. Optional `lowLatencyMode` disables CAMetalLayer vsync wait (`displaySyncEnabled = false`) for
-///    immediate sub-frame presentation.
+/// 1. Direct `CAMetalLayer` presentation from a `.userInteractive` serial Metal render queue.
+/// 2. Apple Silicon UMA **zero-copy linear `MTLTexture` backed by a `.storageModeShared` `MTLBuffer`**:
+///    eliminates the secondary `cpuMirror` `malloc` allocation AND eliminates 100% of `MTLTexture.replace()`
+///    CPU->GPU tile-swizzle copies (O(1) texture bind on `renderQueue`, zero lock hold during GPU encode).
+/// 3. Zero-overhead idle: zero timers or display links run when the remote screen is unchanged.
 public final class MetalFrameRenderer: @unchecked Sendable {
     private struct RenderUniforms {
         var scale: SIMD2<Float>
@@ -28,23 +25,27 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     public let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let pipelineState: MTLRenderPipelineState
+    private let linearRowAlignment: Int
 
     private let renderQueue = DispatchQueue(label: "com.telefuku.metal.render", qos: .userInteractive)
     private let renderSignal: DispatchSourceUserDataOr
     private let inFlightSemaphore = DispatchSemaphore(value: MetalFrameRenderer.ringCount)
 
     private var stateLock = os_unfair_lock()
-    private var cpuMirror: UnsafeMutableRawPointer?
-    private var cpuMirrorCapacity: Int = 0
+    // Zero-copy UMA backing buffer + linear texture alias (single copy from FreeRDP, 0 copies on GPU upload!)
+    private var sharedBuffer: MTLBuffer?
+    private var sharedTexture: MTLTexture?
+    private var sharedBufferBytesPerRow: Int = 0
     private var framebufferWidth: Int = 0
     private var framebufferHeight: Int = 0
     private var framebufferStride: Int = 0
-    private var slotDirtyRects: [CGRect?] = Array(repeating: nil, count: MetalFrameRenderer.ringCount)
-    private var needsFullUpload: [Bool] = Array(repeating: true, count: MetalFrameRenderer.ringCount)
+    private var hasPendingFrame: Bool = false
 
-    // Owned exclusively by `renderQueue`
-    private var ringTextures: [MTLTexture?] = Array(repeating: nil, count: MetalFrameRenderer.ringCount)
-    private var ringIndex: Int = 0
+    // Fallback path for non-UMA discrete GPUs (single-texture upload)
+    private var fallbackMirror: UnsafeMutableRawPointer?
+    private var fallbackMirrorCapacity: Int = 0
+    private var fallbackDirtyRect: CGRect?
+    private var fallbackTexture: MTLTexture?
 
     private weak var metalLayer: CAMetalLayer?
     private var drawableSize: CGSize = .zero
@@ -79,6 +80,7 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         }
         self.device = mtlDevice
         self.commandQueue = queue
+        self.linearRowAlignment = max(16, mtlDevice.minimumLinearTextureAlignment(for: .bgra8Unorm))
 
         let library: MTLLibrary
         if let shaderURL = Bundle.main.url(forResource: "Shaders", withExtension: "msl"),
@@ -118,9 +120,9 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     deinit {
         renderSignal.cancel()
         os_unfair_lock_lock(&stateLock)
-        if let ptr = cpuMirror {
+        if let ptr = fallbackMirror {
             free(ptr)
-            cpuMirror = nil
+            fallbackMirror = nil
         }
         os_unfair_lock_unlock(&stateLock)
     }
@@ -142,7 +144,6 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         self.metalLayer = layer
         self.drawableSize = drawableSize
         os_unfair_lock_unlock(&stateLock)
-
         requestRedraw()
     }
 
@@ -151,9 +152,7 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         guard size.width > 0, size.height > 0 else { return }
         os_unfair_lock_lock(&stateLock)
         let unchanged = (self.drawableSize == size)
-        if !unchanged {
-            self.drawableSize = size
-        }
+        if !unchanged { self.drawableSize = size }
         let layer = self.metalLayer
         os_unfair_lock_unlock(&stateLock)
 
@@ -165,12 +164,15 @@ public final class MetalFrameRenderer: @unchecked Sendable {
     }
 
     /// Computes the exact integer-aligned pixel rectangle covering `dirty ∩ [0, width) × [0, height)`.
-    /// Returns `nil` when `dirty` is disjoint from the framebuffer or has non-positive area.
+    /// Returns `nil` when `dirty` is disjoint from the framebuffer, non-finite, or has non-positive area.
     public static func clampDirtyRect(_ dirty: CGRect?, width: Int, height: Int) -> CGRect? {
         guard width > 0, height > 0 else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         guard let dirty else { return bounds }
-        guard !dirty.isNull, !dirty.isInfinite, dirty.size.width > 0, dirty.size.height > 0 else {
+        guard !dirty.isNull, !dirty.isInfinite,
+              dirty.origin.x.isFinite, dirty.origin.y.isFinite,
+              dirty.size.width.isFinite, dirty.size.height.isFinite,
+              dirty.size.width > 0, dirty.size.height > 0 else {
             return nil
         }
         let clipped = dirty.intersection(bounds)
@@ -184,9 +186,16 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    /// Copies only the dirty rectangle rows from FreeRDP's GDI primary buffer into the fast RAM mirror.
-    /// When `commit` is false, tiles accumulate atomically in RAM until `commitFrame()` is invoked,
-    /// eliminating visible tile-by-tile ("一格一格") partial painting.
+    /// Aligned bytes-per-row satisfying Metal's linear texture alignment requirement.
+    public static func alignedLinearBytesPerRow(width: Int, alignment: Int) -> Int {
+        let minRow = width * 4
+        let align = max(4, alignment)
+        let rem = minRow % align
+        return rem == 0 ? minRow : (minRow + align - rem)
+    }
+
+    /// Copies only the dirty rectangle rows directly into Unified Memory (`MTLBuffer`-backed linear `MTLTexture`).
+    /// On Apple Silicon UMA, `renderNextFrameOnRenderQueue` binds `sharedTexture` in O(1) with ZERO `tex.replace()`!
     public func updateFramebuffer(
         baseAddress: UnsafeRawPointer,
         width: Int,
@@ -196,69 +205,132 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         commit: Bool = true
     ) {
         guard width > 0, height > 0, bytesPerRow >= width * 4 else { return }
+        let (totalSrcBytes, srcOverflow) = bytesPerRow.multipliedReportingOverflow(by: height)
+        guard !srcOverflow, totalSrcBytes > 0 else { return }
 
         os_unfair_lock_lock(&stateLock)
 
-        let totalBytes = bytesPerRow * height
         let sizeChanged = (width != framebufferWidth || height != framebufferHeight || bytesPerRow != framebufferStride)
 
-        if sizeChanged || cpuMirror == nil || cpuMirrorCapacity < totalBytes {
-            if let existing = cpuMirror {
-                free(existing)
-            }
-            cpuMirror = malloc(totalBytes)
-            cpuMirrorCapacity = totalBytes
-            framebufferWidth = width
-            framebufferHeight = height
-            framebufferStride = bytesPerRow
-            for i in 0..<Self.ringCount {
-                needsFullUpload[i] = true
-                slotDirtyRects[i] = CGRect(x: 0, y: 0, width: width, height: height)
-            }
-            if let dst = cpuMirror {
-                memcpy(dst, baseAddress, totalBytes)
-            }
-        } else if let dst = cpuMirror {
-            guard let rect = Self.clampDirtyRect(dirtyRect, width: width, height: height) else {
-                os_unfair_lock_unlock(&stateLock)
-                if commit {
-                    renderSignal.or(data: 1)
+        if device.hasUnifiedMemory {
+            if sizeChanged || sharedBuffer == nil || sharedTexture == nil {
+                let dstStride = Self.alignedLinearBytesPerRow(width: width, alignment: linearRowAlignment)
+                let (bufBytes, dstOverflow) = dstStride.multipliedReportingOverflow(by: height)
+                guard !dstOverflow,
+                      let buf = device.makeBuffer(length: bufBytes, options: .storageModeShared) else {
+                    os_unfair_lock_unlock(&stateLock)
+                    return
                 }
-                return
-            }
-
-            let originX = Int(rect.origin.x)
-            let originY = Int(rect.origin.y)
-            let regionW = Int(rect.size.width)
-            let regionH = Int(rect.size.height)
-
-            if originX == 0 && regionW == width {
-                // Single contiguous memcpy for full-width bands
-                let offset = originY * bytesPerRow
-                memcpy(dst.advanced(by: offset), baseAddress.advanced(by: offset), regionH * bytesPerRow)
-            } else {
-                let rowBytes = regionW * 4
-                let xByteOffset = originX * 4
-                for row in 0..<regionH {
-                    let offset = (originY + row) * bytesPerRow + xByteOffset
-                    memcpy(dst.advanced(by: offset), baseAddress.advanced(by: offset), rowBytes)
+                let desc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .bgra8Unorm,
+                    width: width,
+                    height: height,
+                    mipmapped: false
+                )
+                desc.usage = [.shaderRead]
+                desc.storageMode = .shared
+                guard let tex = buf.makeTexture(descriptor: desc, offset: 0, bytesPerRow: dstStride) else {
+                    os_unfair_lock_unlock(&stateLock)
+                    return
                 }
-            }
 
-            for i in 0..<Self.ringCount {
-                if let existing = slotDirtyRects[i] {
-                    slotDirtyRects[i] = existing.union(rect)
-                } else {
-                    slotDirtyRects[i] = rect
+                // Replacing `sharedBuffer`/`sharedTexture` is ARC-safe: any in-flight command buffer retains the previous texture.
+                sharedBuffer = buf
+                sharedTexture = tex
+                sharedBufferBytesPerRow = dstStride
+                framebufferWidth = width
+                framebufferHeight = height
+                framebufferStride = bytesPerRow
+                Self.copyRect(
+                    src: baseAddress, srcStride: bytesPerRow,
+                    dst: buf.contents(), dstStride: dstStride,
+                    x: 0, y: 0, w: width, h: height, fullWidth: width
+                )
+                hasPendingFrame = true
+            } else if let buf = sharedBuffer {
+                guard let rect = Self.clampDirtyRect(dirtyRect, width: width, height: height) else {
+                    os_unfair_lock_unlock(&stateLock)
+                    if commit { renderSignal.or(data: 1) }
+                    return
                 }
+                Self.copyRect(
+                    src: baseAddress, srcStride: bytesPerRow,
+                    dst: buf.contents(), dstStride: sharedBufferBytesPerRow,
+                    x: Int(rect.origin.x), y: Int(rect.origin.y),
+                    w: Int(rect.size.width), h: Int(rect.size.height),
+                    fullWidth: width
+                )
+                hasPendingFrame = true
+            }
+        } else {
+            // Discrete GPU fallback
+            if sizeChanged || fallbackMirror == nil || fallbackMirrorCapacity < totalSrcBytes {
+                if let existing = fallbackMirror { free(existing) }
+                guard let ptr = malloc(totalSrcBytes) else {
+                    fallbackMirror = nil
+                    fallbackMirrorCapacity = 0
+                    framebufferWidth = 0
+                    framebufferHeight = 0
+                    framebufferStride = 0
+                    os_unfair_lock_unlock(&stateLock)
+                    return
+                }
+                fallbackMirror = ptr
+                fallbackMirrorCapacity = totalSrcBytes
+                framebufferWidth = width
+                framebufferHeight = height
+                framebufferStride = bytesPerRow
+                memcpy(ptr, baseAddress, totalSrcBytes)
+                fallbackDirtyRect = CGRect(x: 0, y: 0, width: width, height: height)
+                hasPendingFrame = true
+            } else if let dst = fallbackMirror {
+                guard let rect = Self.clampDirtyRect(dirtyRect, width: width, height: height) else {
+                    os_unfair_lock_unlock(&stateLock)
+                    if commit { renderSignal.or(data: 1) }
+                    return
+                }
+                Self.copyRect(
+                    src: baseAddress, srcStride: bytesPerRow,
+                    dst: dst, dstStride: bytesPerRow,
+                    x: Int(rect.origin.x), y: Int(rect.origin.y),
+                    w: Int(rect.size.width), h: Int(rect.size.height),
+                    fullWidth: width
+                )
+                fallbackDirtyRect = fallbackDirtyRect.map { $0.union(rect) } ?? rect
+                hasPendingFrame = true
             }
         }
 
         os_unfair_lock_unlock(&stateLock)
 
         if commit {
-            // Coalesced, lock-free signal to the .userInteractive Metal render queue
             renderSignal.or(data: 1)
+        }
+    }
+
+    @inline(__always)
+    private static func copyRect(
+        src: UnsafeRawPointer,
+        srcStride: Int,
+        dst: UnsafeMutableRawPointer,
+        dstStride: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        fullWidth: Int
+    ) {
+        if x == 0 && w == fullWidth && srcStride == dstStride {
+            let offset = y * srcStride
+            memcpy(dst.advanced(by: offset), src.advanced(by: offset), h * srcStride)
+        } else {
+            let rowBytes = w * 4
+            let xByteOffset = x * 4
+            for row in 0..<h {
+                let srcOffset = (y + row) * srcStride + xByteOffset
+                let dstOffset = (y + row) * dstStride + xByteOffset
+                memcpy(dst.advanced(by: dstOffset), src.advanced(by: srcOffset), rowBytes)
+            }
         }
     }
 
@@ -272,10 +344,10 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         framebufferWidth = 0
         framebufferHeight = 0
         framebufferStride = 0
-        for i in 0..<Self.ringCount {
-            slotDirtyRects[i] = nil
-            needsFullUpload[i] = true
-        }
+        sharedBuffer = nil
+        sharedTexture = nil
+        fallbackDirtyRect = nil
+        hasPendingFrame = false
         os_unfair_lock_unlock(&stateLock)
         requestRedraw()
     }
@@ -290,6 +362,30 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         return CGSize(width: framebufferWidth, height: framebufferHeight)
     }
 
+    /// Returns the currently active zero-copy GPU texture in O(1) without performing any copy.
+    /// Used by `renderNextFrameOnRenderQueue` and verified by unit/property tests.
+    internal func snapshotActiveTextureForRender() -> MTLTexture? {
+        os_unfair_lock_lock(&stateLock)
+        defer { os_unfair_lock_unlock(&stateLock) }
+        return sharedTexture
+    }
+
+    /// Reads a single BGRA pixel from the active GPU-visible backing store (for property-test pixel verification).
+    internal func debugReadPixel(x: Int, y: Int) -> UInt32? {
+        os_unfair_lock_lock(&stateLock)
+        defer { os_unfair_lock_unlock(&stateLock) }
+        guard x >= 0, y >= 0, x < framebufferWidth, y < framebufferHeight else { return nil }
+        if let buf = sharedBuffer {
+            let offset = y * sharedBufferBytesPerRow + x * 4
+            return buf.contents().loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+        }
+        if let ptr = fallbackMirror {
+            let offset = y * framebufferStride + x * 4
+            return ptr.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+        }
+        return nil
+    }
+
     /// Converts a point in NSView coordinates (bottom-left origin) to remote RDP pixel coordinates (top-left origin).
     public func convertViewPointToRemote(_ pointInView: CGPoint, viewBounds: CGRect) -> CGPoint? {
         os_unfair_lock_lock(&stateLock)
@@ -297,7 +393,10 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         let texH = CGFloat(framebufferHeight)
         os_unfair_lock_unlock(&stateLock)
 
-        guard texW > 0, texH > 0, viewBounds.width > 0, viewBounds.height > 0 else {
+        guard texW > 0, texH > 0,
+              viewBounds.width > 0, viewBounds.height > 0,
+              viewBounds.origin.x.isFinite, viewBounds.origin.y.isFinite,
+              pointInView.x.isFinite, pointInView.y.isFinite else {
             return nil
         }
 
@@ -310,8 +409,8 @@ public final class MetalFrameRenderer: @unchecked Sendable {
 
         let renderedWidth = viewBounds.width * CGFloat(scaleX)
         let renderedHeight = viewBounds.height * CGFloat(scaleY)
-        let originX = (viewBounds.width - renderedWidth) * 0.5
-        let originY = (viewBounds.height - renderedHeight) * 0.5
+        let originX = viewBounds.origin.x + (viewBounds.width - renderedWidth) * 0.5
+        let originY = viewBounds.origin.y + (viewBounds.height - renderedHeight) * 0.5
 
         let normX = (pointInView.x - originX) / renderedWidth
         let normY = 1.0 - ((pointInView.y - originY) / renderedHeight)
@@ -334,56 +433,27 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         let viewport = drawableSize
         let width = framebufferWidth
         let height = framebufferHeight
+        let umaTexture = sharedTexture
+        let isUMA = device.hasUnifiedMemory
         os_unfair_lock_unlock(&stateLock)
 
         guard let layer, viewport.width > 0, viewport.height > 0 else { return }
 
-        // Wait for an idle triple-buffered slot (never blocks FreeRDP network thread)
         if inFlightSemaphore.wait(timeout: .now() + .milliseconds(32)) == .timedOut {
             return
         }
 
-        let slot = ringIndex
-        ringIndex = (ringIndex + 1) % Self.ringCount
-
-        // Upload accumulated dirty rectangle for this ring slot
-        var activeTexture: MTLTexture? = nil
-        if width > 0, height > 0 {
-            ensureRingTexture(slot: slot, width: width, height: height)
-
-            os_unfair_lock_lock(&stateLock)
-            let mirror = cpuMirror
-            let stride = framebufferStride
-            let curW = framebufferWidth
-            let curH = framebufferHeight
-            let fullUpload = needsFullUpload[slot]
-            let dirty = fullUpload ? CGRect(x: 0, y: 0, width: curW, height: curH) : slotDirtyRects[slot]
-            slotDirtyRects[slot] = nil
-            needsFullUpload[slot] = false
-
-            if let tex = ringTextures[slot], tex.width == curW, tex.height == curH,
-               let base = mirror, let rect = dirty, !rect.isEmpty {
-                let x = max(0, min(curW - 1, Int(rect.origin.x)))
-                let y = max(0, min(curH - 1, Int(rect.origin.y)))
-                let w = max(1, min(curW - x, Int(rect.size.width)))
-                let h = max(1, min(curH - y, Int(rect.size.height)))
-                let byteOffset = y * stride + x * 4
-                let region = MTLRegionMake2D(x, y, w, h)
-                tex.replace(
-                    region: region,
-                    mipmapLevel: 0,
-                    withBytes: base.advanced(by: byteOffset),
-                    bytesPerRow: stride
-                )
-            }
-            os_unfair_lock_unlock(&stateLock)
-            activeTexture = ringTextures[slot]
+        // O(1) zero-copy texture bind on Apple Silicon UMA; fallback upload only on discrete GPUs.
+        let activeTexture: MTLTexture?
+        if isUMA {
+            activeTexture = (width > 0 && height > 0) ? umaTexture : nil
+        } else {
+            activeTexture = uploadDiscreteFallbackTexture(expectedWidth: width, expectedHeight: height)
         }
 
         autoreleasepool {
             guard let drawable = layer.nextDrawable() else {
                 inFlightSemaphore.signal()
-                // All drawables momentarily held by WindowServer; retry shortly without stalling
                 renderQueue.asyncAfter(deadline: .now() + .milliseconds(4)) { [weak self] in
                     self?.renderSignal.or(data: 1)
                 }
@@ -405,7 +475,7 @@ public final class MetalFrameRenderer: @unchecked Sendable {
                 return
             }
 
-            if let texture = activeTexture, width > 0, height > 0 {
+            if let texture = activeTexture, texture.width > 0, texture.height > 0 {
                 let texW = CGFloat(texture.width)
                 let texH = CGFloat(texture.height)
                 let drawW = CGFloat(drawable.texture.width)
@@ -442,24 +512,38 @@ public final class MetalFrameRenderer: @unchecked Sendable {
         recordMetrics(latencyMs: elapsedMs, width: width, height: height)
     }
 
-    private func ensureRingTexture(slot: Int, width: Int, height: Int) {
-        if let existing = ringTextures[slot], existing.width == width, existing.height == height {
-            return
+    private func uploadDiscreteFallbackTexture(expectedWidth: Int, expectedHeight: Int) -> MTLTexture? {
+        guard expectedWidth > 0, expectedHeight > 0 else { return nil }
+        if fallbackTexture == nil || fallbackTexture?.width != expectedWidth || fallbackTexture?.height != expectedHeight {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: expectedWidth, height: expectedHeight, mipmapped: false
+            )
+            desc.usage = [.shaderRead]
+            desc.storageMode = .managed
+            fallbackTexture = device.makeTexture(descriptor: desc)
+            os_unfair_lock_lock(&stateLock)
+            fallbackDirtyRect = CGRect(x: 0, y: 0, width: framebufferWidth, height: framebufferHeight)
+            os_unfair_lock_unlock(&stateLock)
         }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm,
-            width: width,
-            height: height,
-            mipmapped: false
-        )
-        desc.usage = [.shaderRead]
-        // Apple Silicon Unified Memory: .shared avoids shadow copy & explicit GPU blit synchronization!
-        desc.storageMode = device.hasUnifiedMemory ? .shared : .managed
-        ringTextures[slot] = device.makeTexture(descriptor: desc)
-
         os_unfair_lock_lock(&stateLock)
-        needsFullUpload[slot] = true
-        os_unfair_lock_unlock(&stateLock)
+        defer { os_unfair_lock_unlock(&stateLock) }
+        guard let tex = fallbackTexture, tex.width == framebufferWidth, tex.height == framebufferHeight,
+              let base = fallbackMirror else {
+            // Do NOT clear fallbackDirtyRect if dimensions raced!
+            return fallbackTexture
+        }
+        if let rect = Self.clampDirtyRect(fallbackDirtyRect, width: framebufferWidth, height: framebufferHeight) {
+            let x = Int(rect.origin.x), y = Int(rect.origin.y)
+            let w = Int(rect.size.width), h = Int(rect.size.height)
+            tex.replace(
+                region: MTLRegionMake2D(x, y, w, h),
+                mipmapLevel: 0,
+                withBytes: base.advanced(by: y * framebufferStride + x * 4),
+                bytesPerRow: framebufferStride
+            )
+            fallbackDirtyRect = nil
+        }
+        return tex
     }
 
     private func recordMetrics(latencyMs: Double, width: Int, height: Int) {
