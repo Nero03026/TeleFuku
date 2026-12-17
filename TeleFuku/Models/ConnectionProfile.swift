@@ -147,9 +147,9 @@ public enum ColorDepth: Int, Codable, CaseIterable, Identifiable, Sendable {
 
     public var localizedTitle: String {
         switch self {
-        case .trueColor32: return "真彩 32-bit (True Color)"
-        case .highColor24: return "全彩 24-bit (High Color)"
-        case .reducedColor16: return "高彩 16-bit (Reduced Color)"
+        case .trueColor32: return "最高品質 32 位元 (Highest Quality)"
+        case .highColor24: return "全彩 24 位元 (True Color)"
+        case .reducedColor16: return "高彩 16 位元 (High Color)"
         }
     }
 
@@ -299,7 +299,7 @@ public enum GraphicsCodecMode: String, Codable, CaseIterable, Identifiable, Send
 
     public var localizedTitle: String {
         switch self {
-        case .avc420: return "H.264 4:2:0 單串流（推薦 TCP VPN，最低頻寬且無方格）"
+        case .avc420: return "H.264 4:2:0 單串流（建議用於 TCP VPN，頻寬最低且無方格雜訊）"
         case .avc444: return "AVC444 雙串流（文字最銳利，適合區網／高頻寬）"
         case .progressive: return "RFX Progressive（漸進方塊切塊，舊主機相容）"
         }

@@ -21,12 +21,12 @@ xcodebuild ... test -only-testing:TeleFukuTests/KeyboardMapperTests
 xcodebuild ... test -only-testing:TeleFukuTests/RDPFileCodecTests/<測試方法名稱>
 ```
 
-測試使用 XCTest，並以 App 作為宿主（`TEST_HOST`），因此會連結真正的 FreeRDP 靜態庫。`RuntimeIntegrationTests` 會驗證 FreeRDP 版本、OpenSSL 內建 MD4 自我測試（在 App Sandbox 中不依賴 legacy provider 模組進行 NTLMv2 所必需），以及 `Shaders.msl` 能否成功編譯。
+測試使用 XCTest，並以 App 作為宿主（`TEST_HOST`），因此會連結真正的 FreeRDP 靜態函式庫。`RuntimeIntegrationTests` 會驗證 FreeRDP 版本、OpenSSL 內建 MD4 自我測試（在 App Sandbox 中不依賴 legacy provider 模組進行 NTLMv2 所必需），以及 `Shaders.msl` 能否成功編譯。
 
 ### 原生相依套件
 
 - `Scripts/build-freerdp-static.sh [freerdp_tag] [openssl_ver]`：編譯靜態 OpenSSL（`no-shared no-module`，因此 MD4/RC4 為內建）與支援 VideoToolbox 的 FreeRDP（無 X11／FFmpeg），輸出至 `Vendor/freerdp/{include,lib}`，工作目錄為 `.build-freerdp/`。`project.yml` 的標頭與函式庫搜尋路徑即指向此處。建置過程不得引用 Homebrew 的 dylib（腳本已固定 `PKG_CONFIG_LIBDIR`）。
-- `Scripts/package-dmg.sh [version]`：將 Release 版本編譯至 `build-release/`，並產生 `dist/TeleFuku-<版本>-<架構>.{dmg,pkg}`；需先備妥上述靜態庫。`Scripts/generate-dmg-bg.swift` 負責繪製 DMG 背景圖。
+- `Scripts/package-dmg.sh [version]`：將 Release 版本編譯至 `build-release/`，並產生 `dist/TeleFuku-<版本>-<架構>.{dmg,pkg}`；需先備妥上述靜態函式庫。`Scripts/generate-dmg-bg.swift` 負責繪製 DMG 背景圖。
 - Debug 使用 `TeleFuku-Debug.entitlements`；Release 使用嚴格 App Sandbox 的 `TeleFuku.entitlements`。涉及檔案、網路、麥克風或 Keychain 的功能都必須能在 Release 沙盒下運作（例如共享資料夾仰賴 `BookmarkManager` 的 Security-Scoped Bookmarks）。
 
 ## 架構
@@ -47,4 +47,4 @@ xcodebuild ... test -only-testing:TeleFukuTests/RDPFileCodecTests/<測試方法�
 
 ### 渲染與輸入
 
-`MetalFrameRenderer` 只將合併後的髒矩形複製到紋理，並按需重繪至 `RDPCanvasView` 承載的 `CAMetalLayer`（為維持低閒置 CPU，不使用持續渲染迴圈）。著色器位於 `Rendering/Shaders.msl`，以資源形式複製（不經建置時的 Metal 編譯步驟），於執行時透過 `makeLibrary(source:)` 編譯；`MetalFrameRenderer.fallbackShaderSource` 是資源遺失時使用的內嵌備份，兩者需保持同步。`KeyboardMapper` 將 macOS 按鍵事件轉換為 RDP scancode，支援「Mac 智慧映射」模式（`⌘C/V/X/Z/A/F/S` → `Ctrl+…`）與原始 scancode 直通模式。
+`MetalFrameRenderer` 只將合併後的髒矩形複製到紋理，並按需重繪至 `RDPCanvasView` 承載的 `CAMetalLayer`（為維持低閒置 CPU，不使用持續渲染迴圈）。著色器位於 `Rendering/Shaders.msl`，以資源形式複製（不經建置時的 Metal 編譯步驟），於執行時透過 `makeLibrary(source:)` 編譯；`MetalFrameRenderer.fallbackShaderSource` 是資源遺失時使用的內嵌備份，兩者需保持同步。`KeyboardMapper` 將 macOS 按鍵事件轉換為 RDP scancode，支援「Mac 智慧對應」模式（`⌘C/V/X/Z/A/F/S` → `Ctrl+…`）與原始 scancode 直通模式。

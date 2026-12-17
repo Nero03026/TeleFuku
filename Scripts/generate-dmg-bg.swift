@@ -396,7 +396,7 @@ func renderDMGBackground(scale: CGFloat, includePreviewIcons: Bool) -> CGImage {
 
     let footSubFont = NSFont(name: "PingFangTC-Regular", size: 10.5) ?? NSFont.systemFont(ofSize: 10.5, weight: .regular)
     _ = drawText(
-        "Apple Silicon 原生 · Metal 與 VideoToolbox 硬體加速 · 零外部依賴",
+        "Apple Silicon 原生 · Metal 與 VideoToolbox 硬體加速 · 無外部相依套件",
         font: footSubFont,
         color: sumiTertiary,
         originTopDown: NSPoint(x: canvasW / 2.0, y: 392),

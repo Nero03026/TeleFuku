@@ -13,7 +13,7 @@ public struct PreferencesView: View {
                 Section("核心協定引擎") {
                     LabeledContent("RDP 協定引擎", value: "libfreerdp \(TeleFukuClientBridge.freeRDPVersionString())")
                     LabeledContent("影像渲染管線", value: "Metal (CAMetalLayer) + VideoToolbox H.264/AVC")
-                    LabeledContent("授權協議", value: "Apache License 2.0")
+                    LabeledContent("授權條款", value: "MIT（FreeRDP／OpenSSL 為 Apache 2.0）")
                 }
                 Section("安全與隱私防護") {
                     Label("所有連線密碼皆透過 macOS Keychain 加密儲存，以 Profile UUID 作為索引鍵。", systemImage: "key.fill")

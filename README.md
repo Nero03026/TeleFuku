@@ -6,7 +6,7 @@ TeleFuku 是一款以 Swift 6 / SwiftUI 打造的原生 macOS 遠端桌面（RDP
 
 - 系統需求：macOS 14 Sonoma 以上
 - 架構：Apple Silicon（arm64）
-- 協定核心：FreeRDP 3.34 + OpenSSL 3.5（皆為靜態連結，不依賴 Homebrew 或外部 dylib）
+- 協定核心：FreeRDP 3.34 + OpenSSL 3.5（皆為靜態連結，不相依 Homebrew 或外部 dylib）
 - 介面語言：繁體中文
 
 ## 功能一覽
@@ -25,7 +25,7 @@ TeleFuku 是一款以 Swift 6 / SwiftUI 打造的原生 macOS 遠端桌面（RDP
 - **一般連線**：主機、連接埠、網域、帳號，以及 NLA 與憑證驗證。
 - **顯示器**：解析度、色彩深度（32／24／16 位元）、動態解析度、Retina 最佳化、桌面縮放比例、使用所有螢幕。
 - **音訊**：在本機播放、留在遠端或關閉，並可開啟麥克風輸入。
-- **鍵盤**：Mac 智慧映射或原始 scancode 直通，以及是否攔截 Windows 系統組合鍵。
+- **鍵盤**：Mac 智慧對應或原始 scancode 直通，以及是否攔截 Windows 系統組合鍵。
 - **本機資源**：雙向剪貼簿與共享資料夾（可設為唯讀）。
 - **效能體驗**：連線速度預設（自動偵測／區域網路／寬頻／廣域網路／低頻寬）、圖形編碼（AVC420／AVC444／Progressive）、硬體解碼、桌布、字型平滑、拖曳時顯示視窗內容、選單動畫、持續性點陣圖快取。
 
@@ -39,7 +39,7 @@ TeleFuku 是一款以 Swift 6 / SwiftUI 打造的原生 macOS 遠端桌面（RDP
 
 ### 鍵盤與滑鼠
 
-- **Mac 智慧映射**：`⌘C/V/X/Z/A/F/S` 自動轉成 `Ctrl+…`，用 Mac 的習慣操作 Windows。
+- **Mac 智慧對應**：`⌘C/V/X/Z/A/F/S` 自動轉成 `Ctrl+…`，用 Mac 的習慣操作 Windows。
 - **原始 scancode 直通**：按鍵原封不動送到遠端。
 - **系統組合鍵攔截**：`Option+Tab`（Alt+Tab）以及 `⌘D`／`⌘E`／`⌘L`／`⌘R`（Win+D／E／L／R）會送到遠端，不由 macOS 處理。
 - 「工作階段」選單可一鍵送出 `Ctrl+Alt+Del`、`Win`、`Alt+F4`、`PrtScn`。
@@ -80,11 +80,11 @@ TeleFuku 把「密碼不落地」放在第一位：
 
 - Xcode 16 以上
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- CMake（只有編譯 FreeRDP 靜態庫時需要）
+- CMake（只有編譯 FreeRDP 靜態函式庫時需要）
 
 repo 已附上預先編譯好的 `Vendor/freerdp/`，一般情況下不需要自行編譯 FreeRDP。
 
-### 方式一：打包成 .dmg 與 .pkg（推薦）
+### 方式一：打包成 .dmg 與 .pkg（建議）
 
 ```bash
 # 以 Release 組態建置並打包（版本號預設 1.1.0）
@@ -129,7 +129,7 @@ xcodebuild -project TeleFuku.xcodeproj -scheme TeleFuku -configuration Debug -de
   -only-testing:TeleFukuTests/KeyboardMapperTests
 ```
 
-### 重新編譯 FreeRDP 靜態庫
+### 重新編譯 FreeRDP 靜態函式庫
 
 如果要更新 FreeRDP 或 OpenSSL 版本：
 
@@ -200,12 +200,12 @@ TeleFuku/
 ├── Models/       # 連線設定檔、工作階段狀態、憑證資訊、主機位址解析
 ├── Services/     # 設定檔儲存、Keychain、信任憑證、.rdp 編解碼、Security-Scoped Bookmarks
 ├── Session/      # RDP 工作階段生命週期與多工作階段管理
-├── Rendering/    # Metal 渲染器、遠端畫面 NSView、鍵盤映射、著色器
+├── Rendering/    # Metal 渲染器、遠端畫面 NSView、鍵盤對應、著色器
 ├── Bridge/       # Objective-C++ ↔ libfreerdp3 橋接（連線、虛擬通道、剪貼簿）
 └── Resources/    # Info.plist、entitlements、App 圖示、DMG 背景素材
 TeleFukuTests/    # XCTest 單元、屬性與整合測試
-Scripts/          # FreeRDP 靜態庫編譯、DMG／PKG 打包
-Vendor/freerdp/   # 預先編譯的 FreeRDP／OpenSSL 標頭與靜態庫
+Scripts/          # FreeRDP 靜態函式庫編譯、DMG／PKG 打包
+Vendor/freerdp/   # 預先編譯的 FreeRDP／OpenSSL 標頭與靜態函式庫
 project.yml       # XcodeGen 專案定義
 ```
 

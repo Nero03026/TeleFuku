@@ -555,7 +555,7 @@ static BOOL telefuku_pointer_set_position(rdpContext *context, UINT32 x, UINT32 
     freerdp *instance = freerdp_new();
     if (!instance) {
         _running = NO;
-        [self notifyDisconnectWithCode:0 message:@"無法初始化 libfreerdp 實例。"];
+        [self notifyDisconnectWithCode:0 message:@"無法初始化 libfreerdp 執行個體。"];
         return;
     }
 

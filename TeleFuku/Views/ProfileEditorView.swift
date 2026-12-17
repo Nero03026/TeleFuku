@@ -213,15 +213,15 @@ public struct ProfileEditorView: View {
 
     private var keyboardTab: some View {
         Form {
-            Section("按鍵映射模式 (Key Mapping)") {
-                Picker("映射模式", selection: $draft.keyboard.mapCommandToCtrl) {
-                    Text("Mac 智慧映射模式（自動將 ⌘ + C/V/X/Z/A/F/S 轉換為 Ctrl + ...）").tag(true)
+            Section("按鍵對應模式 (Key Mapping)") {
+                Picker("對應模式", selection: $draft.keyboard.mapCommandToCtrl) {
+                    Text("Mac 智慧對應模式（自動將 ⌘ + C/V/X/Z/A/F/S 轉換為 Ctrl + ...）").tag(true)
                     Text("原始掃描碼直通模式（Scancode Passthrough，⌘ 對應 Win 鍵）").tag(false)
                 }.pickerStyle(.radioGroup)
             }
             Section("系統功能鍵處理") {
                 Toggle("視窗聚焦時攔截系統組合鍵（將 Alt+Tab、Win+D、Win+E 直接傳送至遠端 Windows）", isOn: $draft.keyboard.captureSystemShortcuts)
-                Text("您亦可隨時於連線視窗頂部的浮動快捷動作工具列中，一鍵發送 Ctrl+Alt+Del、Win、Alt+F4 與 PrtScn。")
+                Text("您也可以隨時從連線視窗頂端的浮動工具列，一鍵傳送 Ctrl+Alt+Del、Win、Alt+F4 與 PrtScn。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -279,14 +279,14 @@ public struct ProfileEditorView: View {
                         draft.display.retinaOptimization = false
                     }
                     .buttonStyle(.borderedProminent).controlSize(.small)
-                    Text("啟用 H.264 4:2:0 單串流（降近半頻寬防 TCP VPN 塞車）、關閉關窗動畫與 Retina 2x")
+                    Text("啟用 H.264 4:2:0 單串流（頻寬減少近一半，避免 TCP VPN 壅塞）、關閉視窗動畫與 Retina 2x")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("視訊管線與視覺特效微調") {
-                Toggle("極速零延遲模式（Metal 統一記憶體直出 + 停用 VSync 等待）", isOn: $draft.experience.lowLatencyMode)
-                Toggle("自動偵測連線品質（AutoDetect：動態調整壓縮率與幀率）", isOn: $draft.experience.autoDetect)
-                Toggle("H.264 / GFX 硬體加速（RDP 10.x 圖形管線 + QoE 幀確認）", isOn: $draft.experience.enableHardwareDecoding)
+                Toggle("極速零延遲模式（Metal 統一記憶體直接輸出 + 停用 VSync 等待）", isOn: $draft.experience.lowLatencyMode)
+                Toggle("自動偵測連線品質（AutoDetect：動態調整壓縮率與畫面更新率）", isOn: $draft.experience.autoDetect)
+                Toggle("H.264 / GFX 硬體加速（RDP 10.x 圖形管線 + QoE 影格確認）", isOn: $draft.experience.enableHardwareDecoding)
                 if draft.experience.enableHardwareDecoding {
                     Picker("視訊串流編碼模式", selection: $draft.experience.graphicsCodecMode) {
                         ForEach(GraphicsCodecMode.allCases) { Text($0.localizedTitle).tag($0) }
@@ -295,8 +295,8 @@ public struct ProfileEditorView: View {
                 Toggle("顯示 Windows 桌面背景（桌布）", isOn: $draft.experience.showWallpaper)
                 Toggle("字型平滑（ClearType 次像素渲染）", isOn: $draft.experience.fontSmoothing)
                 Toggle("拖曳視窗時顯示視窗內容", isOn: $draft.experience.fullWindowDrag)
-                Toggle("功能表與視窗過渡動畫", isOn: $draft.experience.menuAnimations)
-                Toggle("持久點陣圖快取（BitmapCachePersistEnabled）", isOn: $draft.experience.persistentBitmapCache)
+                Toggle("選單與視窗動畫", isOn: $draft.experience.menuAnimations)
+                Toggle("持續性點陣圖快取（BitmapCachePersistEnabled）", isOn: $draft.experience.persistentBitmapCache)
             }
         }
     }

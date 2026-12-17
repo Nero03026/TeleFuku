@@ -189,14 +189,14 @@ private struct FloatingSessionToolbarOverlay: View {
                         }
                         .buttonStyle(.bordered).controlSize(.small)
                         .disabled(session.phase != .connected)
-                        .help("發送 \(action.rawValue) 組合鍵至遠端 Windows")
+                        .help("傳送 \(action.rawValue) 組合鍵至遠端 Windows")
                     }
 
                     Divider().frame(height: 16)
 
                     Toggle(isOn: $session.smartKeyMappingEnabled) { Text("⌘→Ctrl").font(.caption.monospaced()) }
                         .toggleStyle(.button).controlSize(.small)
-                        .help("切換 Mac 智慧映射模式 (⌘+C/V/X/Z/A/F/S → Ctrl)")
+                        .help("切換 Mac 智慧對應模式 (⌘+C/V/X/Z/A/F/S → Ctrl)")
 
                     Toggle(isOn: $session.lowLatencyModeEnabled) { Label("極速", systemImage: "bolt.fill").font(.caption.weight(.medium)) }
                         .toggleStyle(.button).controlSize(.small)
@@ -212,7 +212,7 @@ private struct FloatingSessionToolbarOverlay: View {
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .disabled(session.phase != .connected)
-                    .help("雙向檔案傳輸：拖曳放進遠端 Windows，或將遠端複製的檔案拉出至 macOS")
+                    .help("雙向檔案傳輸：拖曳放進遠端 Windows，或將遠端複製的檔案拖出至 macOS")
                     .popover(isPresented: $showFileTransferPopover, arrowEdge: .bottom) {
                         FileTransferPopoverView(session: session)
                     }
@@ -294,7 +294,7 @@ private struct SessionPerformanceHUDView: View {
             Text("\(session.metrics.width)×\(session.metrics.height)")
             Text("\(session.metrics.colorDepth)-bit")
             Text(session.metrics.pipelineName)
-            Text(session.lowLatencyModeEnabled ? "Metal 極速直出" : "Metal VSync")
+            Text(session.lowLatencyModeEnabled ? "Metal 極速輸出" : "Metal VSync")
         }
         .font(.caption.monospaced()).foregroundStyle(.white)
         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -341,7 +341,7 @@ private struct RemoteFileTransferTrayView: View {
                     HStack {
                         if let state = session.fileTransferState, state.isActive {
                             ProgressView().controlSize(.small)
-                            Text(state.direction == .upload ? "正在傳送至遠端 Windows..." : "正在從遠端拉出檔案...")
+                            Text(state.direction == .upload ? "正在傳送至遠端 Windows..." : "正在從遠端取回檔案...")
                                 .font(.caption.weight(.semibold))
                         } else {
                             Image(systemName: "tray.and.arrow.up.fill").foregroundStyle(Color.accentColor)
@@ -404,7 +404,7 @@ private struct DraggableRemoteFileChip: View {
         .padding(.horizontal, 9).padding(.vertical, 5)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1))
-        .help("按住拖曳即可直接拉出至 Mac 桌面或 Finder 資料夾")
+        .help("按住拖曳即可直接拖出至 Mac 桌面或 Finder 資料夾")
         .draggable(url)
     }
 }
@@ -426,7 +426,7 @@ private struct FileTransferPopoverView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                Label("拉出本機（Windows → Mac）", systemImage: "tray.and.arrow.down").font(.subheadline.weight(.semibold))
+                Label("取回本機（Windows → Mac）", systemImage: "tray.and.arrow.down").font(.subheadline.weight(.semibold))
                 Text("在遠端 Windows 選取檔案或資料夾按 Ctrl+C（右鍵複製），檔案會自動同步至下方清單並放入 Mac 剪貼簿（可直接拖出或按 ⌘V 貼上）。")
                     .font(.caption).foregroundStyle(.secondary)
 
@@ -522,7 +522,7 @@ private struct CredentialPromptSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: "person.badge.key.fill").font(.title).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading) {
-                    Text("輸入遠端登入憑證").font(.headline)
+                    Text("輸入遠端登入資訊").font(.headline)
                     Text(host).font(.subheadline.monospaced()).foregroundStyle(.secondary)
                 }
             }

@@ -34,10 +34,10 @@ public enum SpecialShortcutAction: String, CaseIterable, Identifiable, Sendable 
 
     public var menuTitle: String {
         switch self {
-        case .ctrlAltDel: return "發送 Ctrl + Alt + Del"
-        case .winKey: return "發送 Win 開始鍵"
-        case .altF4: return "發送 Alt + F4"
-        case .printScreen: return "發送 PrtScn 截圖鍵"
+        case .ctrlAltDel: return "傳送 Ctrl + Alt + Del"
+        case .winKey: return "傳送 Win 開始鍵"
+        case .altF4: return "傳送 Alt + F4"
+        case .printScreen: return "傳送 PrtScn 螢幕擷取鍵"
         }
     }
 }
